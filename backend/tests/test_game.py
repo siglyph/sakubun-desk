@@ -115,6 +115,42 @@ def test_change_detector_waits_for_text_to_settle():
     assert d.feed(frame("つぎ"), 3.3) is True
 
 
+def dialogue_box(chars, lines=1, frame=True, size=(1440, 238), glyph=52):
+    """A picture shaped like a game's text box: white blocks for characters, optionally inside a frame."""
+    img = Image.new("RGB", size, (12, 14, 20))
+    d = ImageDraw.Draw(img)
+    if frame:
+        d.rounded_rectangle((2, 4, size[0] - 3, size[1] - 5), 24, outline=(210, 210, 220), width=3)
+    for row in range(lines):
+        for i in range(chars):
+            x, y = 60 + i * (glyph + 6), 40 + row * (glyph + 24)
+            d.rectangle((x, y, x + glyph - 1, y + glyph - 1), fill=(245, 245, 245))
+    return img
+
+
+def test_short_line_is_trimmed_to_its_text():
+    from app.game import layout
+    out = layout.prepare(dialogue_box(8))
+    # 8 characters of 52px plus gaps is about 460px wide; the 1440px box and its frame are gone
+    assert 440 <= out.size[0] <= 520 and out.size[1] <= 100
+
+
+def test_long_line_is_rewrapped_into_rows():
+    from app.game import layout
+    wide = dialogue_box(22)
+    out = layout.prepare(wide)
+    assert wide.size[0] / wide.size[1] > 6 and out.size[0] / out.size[1] < 3      # no longer a thin strip
+    assert out.size[1] > 3 * 52                                                   # three rows of text
+    two_lines = layout.prepare(dialogue_box(10, lines=2))
+    assert two_lines.size[1] > 2 * 52 and two_lines.size[0] < 700
+
+
+def test_picture_without_text_is_left_alone():
+    from app.game import layout
+    blank = Image.new("RGB", (800, 200), (30, 60, 40))
+    assert layout.prepare(blank) is blank
+
+
 def test_clipboard_listener_skips_what_was_already_copied():
     values, seen = ["old password"], []
     listener = ClipboardListener(lambda: values[-1], seen.append, interval=0.01)

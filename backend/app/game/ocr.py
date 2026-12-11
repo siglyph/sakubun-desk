@@ -8,7 +8,8 @@ import threading
 class MangaOcrEngine:
     """Loads the model on first use (several seconds; it is downloaded once, about 450 MB).
 
-    manga-ocr reads one block of text, so it is given the dialogue box, never the whole screen.
+    manga-ocr reads one block of text, so it is given the dialogue box, never the whole screen,
+    and `layout.prepare` first trims and re-wraps that box into a shape the model reads well.
     It uses the GPU when the installed PyTorch has CUDA.
     """
     name = "manga-ocr"
@@ -37,4 +38,5 @@ class MangaOcrEngine:
 
     def read(self, image) -> str:
         self.load()
-        return self._model(image)
+        from . import layout              # needs numpy, which arrives with manga-ocr
+        return self._model(layout.prepare(image))

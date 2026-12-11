@@ -1,3 +1,6 @@
 -r requirements.txt
 pytest>=8
 httpx>=0.27
+# for the Play mode tests (the OCR model itself is replaced by a stand-in)
+pillow>=10.0
+numpy

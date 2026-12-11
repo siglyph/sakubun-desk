@@ -73,11 +73,11 @@ Play mode runs on the PC the game runs on. It is off by default because it takes
 pip install -r requirements-game.txt
 ```
 
-This pulls in [manga-ocr](https://github.com/kha-white/manga-ocr), which needs PyTorch. With the default PyTorch it runs on the CPU (a second or two per capture). For GPU speed on an NVIDIA card, install a CUDA build of PyTorch first, using the command from https://pytorch.org/get-started/locally/, then run the line above. The first capture downloads the model (about 450 MB) from Hugging Face and takes a while; after that it is cached.
+This pulls in [manga-ocr](https://github.com/kha-white/manga-ocr), which needs PyTorch (a large install, several GB). The CPU is enough: a capture took about half a second on a CPU in testing, so a GPU build of PyTorch is optional. The first capture downloads the model (about 450 MB) from Hugging Face and takes a minute or so; after that it is cached and loads in a few seconds.
 
 **2. Switch it on**: add `SAKUBUN_GAME=1` to `.env` and restart the server.
 
-**3. Set the region**: open the Play tab, press "Set region", and drag a box around where the game shows its text. Save one region per game. Keep the box tight: the model reads one block of text, not a whole screen.
+**3. Set the region**: open the Play tab, press "Set region", and drag a box around where the game shows its text. Save one region per game. The model reads one block of text, not a whole screen, so the box should cover the dialogue area and little else. The app trims the empty space, ignores the box's frame and any furigana printed above the line, and re-wraps long lines before reading, because the model misreads very wide strips of text.
 
 **4. Capture**:
 
@@ -139,7 +139,7 @@ cd backend && pip install -r requirements-dev.txt && pytest
 | `backend/app/dictionary.py` | Builds and searches the SQLite dictionary |
 | `backend/app/grammar.py` | Grammar search, lookup and pattern spotting |
 | `backend/app/ai.py` | Prompts and Claude API calls |
-| `backend/app/game/` | Play mode: screenshots, OCR, hotkey, clipboard, auto-watch and the live feed |
+| `backend/app/game/` | Play mode: screenshots, text-box reshaping and OCR, hotkey, clipboard, auto-watch and the live feed |
 | `backend/data/` | JMdict (four JSON files), KANJIDIC2 subset, grammar reference |
 | `frontend/src/App.jsx` | Page shell: the two views and the look-up drawer |
 | `frontend/src/views/` | Write, Read and Play views; Dictionary and Grammar panes shown in the drawer |
@@ -155,7 +155,7 @@ The first version of this app was a single static page published as a Claude art
 - Furigana comes from a tokenizer and is sometimes wrong for ambiguous readings.
 - AI checks and explanations can be wrong.
 - The real Claude API call has not been exercised in automated tests; they use canned answers.
-- Play mode's Windows parts (global hotkey, real screen capture, the Windows clipboard) and the OCR model have only been tested with stand-ins, not on a real Windows PC.
+- Play mode's Windows parts (global hotkey, real screen capture, the Windows clipboard) have only been tested with stand-ins, not on a real Windows PC. The OCR model was run for real, but on rendered test images with a plain font, not on real game screens; stylized fonts and text over busy scenery will read less reliably.
 
 ## Data and licenses
 
