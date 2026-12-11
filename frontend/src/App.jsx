@@ -3,13 +3,14 @@ import { api, store } from './api.js';
 import { SettingsPanel, SettingsProvider } from './settings.jsx';
 import WriteView from './views/WriteView.jsx';
 import ReadView from './views/ReadView.jsx';
+import GameView from './views/GameView.jsx';
 import DictionaryPane from './views/DictionaryPane.jsx';
 import GrammarPane from './views/GrammarPane.jsx';
 
-const VIEWS = [['write', '書く', 'Write'], ['read', '読む', 'Read']];
+const VIEWS = [['write', '書く', 'Write'], ['read', '読む', 'Read'], ['play', '遊ぶ', 'Play']];
 const DRAWER_TABS = [['dict', '辞書', 'Dictionary'], ['grammar', '文法', 'Grammar'], ['display', '表示', 'Display']];
 
-const viewFromHash = () => (window.location.hash === '#read' ? 'read' : window.location.hash === '#write' ? 'write' : null);
+const viewFromHash = () => { const name = window.location.hash.slice(1); return VIEWS.some(v => v[0] === name) ? name : null; };
 
 export default function App() {
   const [view, setView] = useState(() => viewFromHash() || store.get('main', 'write'));
@@ -18,6 +19,7 @@ export default function App() {
   const [lookup, setLookup] = useState(null);        // { word } tapped in a text
   const [grammarOpen, setGrammarOpen] = useState(null);
   const [status, setStatus] = useState(null);
+  const [played, setPlayed] = useState(false);       // the Play view (and its live feed) starts on first visit, then stays
 
   useEffect(() => { api.get('/api/status').then(setStatus).catch(() => setStatus({ offline: true })); }, []);
   useEffect(() => {
@@ -26,6 +28,7 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
   useEffect(() => {
+    if (view === 'play') setPlayed(true);
     store.set('main', view);
     window.history.replaceState(null, '', '#' + view);
   }, [view]);
@@ -62,6 +65,7 @@ export default function App() {
           {/* Both views stay mounted so a draft and its results survive switching tabs. */}
           <div hidden={view !== 'write'}><WriteView onLookup={lookupWord} onOpenGrammar={openGrammar} aiEnabled={aiEnabled} /></div>
           <div hidden={view !== 'read'}><ReadView onLookup={lookupWord} onOpenGrammar={openGrammar} aiEnabled={aiEnabled} /></div>
+          {played && <div hidden={view !== 'play'}><GameView onLookup={lookupWord} onOpenGrammar={openGrammar} /></div>}
         </main>
       </div>
 

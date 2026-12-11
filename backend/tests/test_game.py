@@ -1,0 +1,175 @@
+"""Game mode with the screen, the OCR model and the clipboard replaced by stand-ins."""
+import asyncio
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image, ImageDraw
+
+from app import config
+from app.game import GameError, capture, hotkey
+from app.game import routes as game
+from app.game.clipboard import ClipboardListener
+from app.game.hub import Hub
+from app.game.watch import ChangeDetector, thumbnail
+from app.main import app
+
+
+class FakeScreen:
+    def __init__(self):
+        self.grabbed = []
+
+    def available(self):
+        return ""
+
+    def monitors(self):
+        return [{"id": 1, "width": 1920, "height": 1080}]
+
+    def grab(self, monitor):
+        self.grabbed.append(monitor)
+        return Image.new("RGB", (1920, 1080), "black")
+
+
+class FakeOcr:
+    name, state = "fake", "ready"
+
+    def __init__(self, *texts):
+        self.texts, self.sizes = list(texts), []
+
+    def available(self):
+        return ""
+
+    def read(self, image):
+        self.sizes.append(image.size)
+        return self.texts.pop(0) if self.texts else ""
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "GAME_ENABLED", True)
+    h = Hub(screen=FakeScreen(), engine=FakeOcr(), read_clipboard=lambda: "", settings_path=tmp_path / "game.json")
+    monkeypatch.setattr(game, "hub", h)
+    return h
+
+
+@pytest.fixture
+def client(hub):
+    with TestClient(app) as c:
+        yield c
+
+
+def frame(text=""):
+    img = Image.new("RGB", (640, 160), "black")
+    if text:
+        ImageDraw.Draw(img).rectangle((20, 40, 20 + 60 * len(text), 120), fill="white")
+    return thumbnail(img)
+
+
+def test_only_new_japanese_lines_are_kept(hub):
+    assert hub.add_line("Press any button", "clipboard") is None
+    line = hub.add_line("扉を開けますか？\n  はい", "clipboard")
+    assert line["text"] == "扉を開けますか？はい"                       # the box's line break is not a sentence break
+    assert line["sentences"][0]["items"] and line["source"] == "clipboard"
+    assert hub.add_line("扉を開けますか？はい", "hotkey") is None      # same line again
+    assert [l["id"] for l in hub.lines] == [1]
+
+
+def test_watcher_replaces_a_half_typed_line(hub):
+    first = hub.add_line("この先に進むには", "watch")
+    longer = hub.add_line("この先に進むには鍵が必要だ。", "watch")
+    assert longer["id"] == first["id"] and len(hub.lines) == 1 and hub.lines[0]["text"].endswith("必要だ。")
+
+
+def test_watcher_does_not_repeat_a_recent_line(hub):
+    hub.add_line("扉を開けますか？", "hotkey")
+    hub.add_line("鍵が必要だ。", "clipboard")
+    assert hub.add_line("扉を開けますか？", "watch") is None      # still on screen from two lines ago
+    assert hub.add_line("扉を開けますか？", "hotkey") is not None  # a deliberate capture is kept
+
+
+def test_capture_reads_only_the_saved_region(hub):
+    hub.engine.texts = ["鍵を手に入れた。"]
+    with pytest.raises(GameError) as no_region:
+        hub.capture()
+    assert no_region.value.code == "no_region"
+    hub.save_region("Elden Ring", {"monitor": 1, "x": 0.25, "y": 0.75, "w": 0.5, "h": 0.2})
+    line = hub.capture()
+    assert line["text"] == "鍵を手に入れた。" and hub.engine.sizes == [(960, 216)] and hub.screen.grabbed == [1]
+    assert hub.capture() is None and "No Japanese" in hub.notice      # the model saw nothing
+
+
+def test_region_is_clamped_to_the_screen():
+    r = capture.clean_region({"monitor": 0, "x": 0.9, "y": -1, "w": 0.5, "h": 3})
+    assert r == {"monitor": 1, "x": 0.9, "y": 0.0, "w": 0.1, "h": 1.0}
+
+
+def test_change_detector_waits_for_text_to_settle():
+    d = ChangeDetector(settle=0.7)
+    assert d.feed(frame("こ"), 0.0) is False                 # first sight
+    assert d.feed(frame("この"), 0.3) is False               # still typing
+    assert d.feed(frame("この先"), 0.6) is False
+    assert d.feed(frame("この先"), 1.0) is False             # still for 0.4 s: not long enough
+    assert d.feed(frame("この先"), 1.4) is True              # settled: read it once
+    assert d.feed(frame("この先"), 2.0) is False             # nothing new
+    assert d.feed(frame("つぎ"), 2.5) is False
+    assert d.feed(frame("つぎ"), 3.3) is True
+
+
+def test_clipboard_listener_skips_what_was_already_copied():
+    values, seen = ["old password"], []
+    listener = ClipboardListener(lambda: values[-1], seen.append, interval=0.01)
+    listener.start()
+    time.sleep(0.05)
+    values.append("新しい台詞です。")
+    time.sleep(0.08)
+    listener.stop()
+    assert seen == ["新しい台詞です。"]
+
+
+def test_hotkey_names():
+    assert hotkey.parse("ctrl+shift+j") == (0x0002 | 0x0004, ord("J"))
+    assert hotkey.parse("F9") == (0, 0x78)
+    for bad in ("ctrl+shift", "ctrl+j+k", "banana"):
+        with pytest.raises(ValueError):
+            hotkey.parse(bad)
+
+
+def test_feed_reaches_subscribers(hub):
+    async def run():
+        hub.bind_loop(asyncio.get_running_loop())
+        q = hub.subscribe()
+        await asyncio.to_thread(hub.add_line, "扉が開いた。", "clipboard")      # from a worker thread, as captures are
+        event = await asyncio.wait_for(q.get(), 2)
+        hub.unsubscribe(q)
+        return event
+    event = asyncio.run(run())
+    assert event["type"] == "line" and event["line"]["text"] == "扉が開いた。"
+
+
+def test_routes(client, hub):
+    assert client.get("/api/game/status").json()["enabled"] is True
+    assert client.post("/api/game/capture").json()["code"] == "no_region"
+    region = {"name": "VN", "monitor": 1, "x": 0.1, "y": 0.7, "w": 0.8, "h": 0.25}
+    s = client.put("/api/game/region", json=region).json()
+    assert s["active"] == "VN" and s["presets"]["VN"]["w"] == 0.8
+    hub.engine.texts = ["村に戻りますか？"]
+    line = client.post("/api/game/capture").json()["line"]
+    assert line["text"] == "村に戻りますか？"
+    edited = client.patch(f"/api/game/lines/{line['id']}", json={"text": "町に戻りますか？"}).json()["line"]
+    assert edited["id"] == line["id"] and edited["sentences"][0]["text"] == "町に戻りますか？"
+    assert client.get("/api/game/screenshot").headers["content-type"] == "image/jpeg"
+    client.delete(f"/api/game/lines/{line['id']}")
+    assert client.get("/api/game/lines").json()["lines"] == []
+    assert client.post("/api/game/hotkey", json={"hotkey": "banana"}).json()["code"] == "bad_hotkey"
+    assert client.post("/api/game/hotkey", json={"hotkey": "f9"}).json()["hotkey"] == "f9"
+    assert client.post("/api/game/sources", json={"clipboard": True}).json()["sources"]["clipboard"]["on"] is True
+    # settings survive a restart
+    assert Hub(screen=FakeScreen(), engine=FakeOcr(), read_clipboard=lambda: "", settings_path=hub._settings_path).settings["active"] == "VN"
+
+
+def test_off_unless_switched_on(client, monkeypatch):
+    monkeypatch.setattr(config, "GAME_ENABLED", False)
+    assert client.get("/api/game/status").json() == {"enabled": False}
+    for call in (lambda: client.post("/api/game/capture"), lambda: client.get("/api/game/screenshot"), lambda: client.get("/api/game/lines")):
+        r = call()
+        assert r.status_code == 403 and r.json()["code"] == "disabled"

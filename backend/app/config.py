@@ -15,6 +15,10 @@ MODEL = os.getenv("SAKUBUN_MODEL", "claude-opus-5-5")
 EFFORT = os.getenv("SAKUBUN_EFFORT", "medium")
 # Only needed for an API key that is not tied to one workspace (the API then asks which to bill).
 WORKSPACE_ID = os.getenv("ANTHROPIC_WORKSPACE_ID", "").strip()
+# Game mode screenshots the PC and reads its clipboard, and the app has no login, so it is off
+# unless switched on here.
+GAME_ENABLED = os.getenv("SAKUBUN_GAME", "").strip().lower() in ("1", "true", "on", "yes")
+GAME_HOTKEY = os.getenv("SAKUBUN_GAME_HOTKEY", "ctrl+shift+j").strip() or "ctrl+shift+j"
 FRONTEND_DIST = ROOT / "frontend" / "dist"
 
 

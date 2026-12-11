@@ -9,6 +9,9 @@ venv/
 backend/data/dict.sqlite
 backend/data/dict.tmp
 
+# Play mode settings saved by the app (capture regions, hotkey)
+backend/data/game.json
+
 # Node
 node_modules/
 frontend/dist/

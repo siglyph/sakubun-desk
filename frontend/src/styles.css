@@ -149,6 +149,32 @@ rt { font-size: .5em; color: var(--ink-2); font-family: var(--font-gothic); user
 .seg button { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 2px 11px; font-size: .82rem; color: var(--ink-2) }
 .seg button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent); font-weight: 600 }
 
+/* ---------- play: lines captured from a game ---------- */
+.seg button:disabled { opacity: .4; cursor: default }
+.feed .gline:first-child .sent:first-child { border-top: 0; padding-top: 6px }
+.gline .linemeta { padding-bottom: 14px }
+.gline .sent { padding-bottom: 10px }
+.lineedit { width: 100%; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 12px 14px; font-family: var(--font-jp); font-size: 1.2rem; line-height: 1.8; resize: vertical }
+.lineedit:focus { outline: none; border-color: var(--accent) }
+.history { display: grid; gap: 0; border-top: 1px solid var(--line); padding-top: 16px; margin-top: 6px }
+.history > .row { padding-bottom: 6px }
+.hline { display: block; width: 100%; text-align: left; border: 0; border-top: 1px solid var(--line); background: none; padding: 11px 0; font-family: var(--font-jp); font-size: 1.05rem; color: var(--ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.hline:hover { color: var(--ink) }
+.note { display: grid; gap: 10px; max-width: 60ch }
+.note h2, .picker h2 { font-size: 1.05rem; font-weight: 600 }
+.note ol { margin: 0; padding-left: 1.3em; display: grid; gap: 6px }
+code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: .88em; background: var(--surface-2); border-radius: 5px; padding: 1px 6px; overflow-wrap: anywhere }
+.picker { display: grid; gap: 14px }
+.picker select { border: 1px solid var(--line); border-radius: 8px; background: var(--surface); padding: 4px 8px }
+.shot { position: relative; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none; line-height: 0; background: var(--surface-2); min-height: 80px }
+.shot img { display: block; width: 100%; height: auto; pointer-events: none }
+.sel-rect { position: absolute; border: 2px solid var(--pen); background: rgb(207 51 41 / .14); pointer-events: none }
+.chip.preset { display: inline-flex; align-items: center; gap: 2px; padding: 0 4px 0 0; font-family: var(--font-ui) }
+.chip.preset button { border: 0; background: none; padding: 2px 7px 2px 11px; color: inherit }
+.chip.preset button + button { padding: 2px 6px; color: var(--ink-2) }
+.chip.preset.on { background: var(--accent-soft); border-color: var(--accent-soft); color: var(--accent) }
+
 /* ---------- drawer: dictionary, grammar, display ---------- */
 .scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .32); z-index: 30 }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(var(--drawer), 100%); z-index: 40; background: var(--surface); border-left: 1px solid var(--line);

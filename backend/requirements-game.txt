@@ -1,0 +1,8 @@
+# Optional: only needed for Game mode (SAKUBUN_GAME=1). Install on the PC the game runs on.
+#   pip install -r requirements-game.txt
+# manga-ocr pulls in PyTorch. For GPU speed on Windows install a CUDA build of torch first; see the README.
+-r requirements.txt
+manga-ocr>=0.1.14
+mss>=9.0
+pillow>=10.0
+pyperclip>=1.8

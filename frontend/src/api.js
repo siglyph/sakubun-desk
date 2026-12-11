@@ -15,14 +15,18 @@ async function request(path, options) {
   return res.json();
 }
 
+const send = (method, path, body, signal) =>
+  request(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+
 export const api = {
   get(path, params = {}, signal) {
     const qs = new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString();
     return request(qs ? `${path}?${qs}` : path, { signal });
   },
-  post(path, body, signal) {
-    return request(path, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
-  },
+  post(path, body, signal) { return send('POST', path, body, signal); },
+  put(path, body, signal) { return send('PUT', path, body, signal); },
+  patch(path, body, signal) { return send('PATCH', path, body, signal); },
+  delete(path, signal) { return request(path, { method: 'DELETE', signal }); },
 };
 
 export const store = {

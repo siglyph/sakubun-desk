@@ -4,6 +4,7 @@ A self-hosted web app for practicing Japanese writing and taking apart sentences
 
 - **Write (書く)**: one text box. Type Japanese, then "Read back" to see the same box with furigana, or "Check" when you're done. Problems are underlined with an explanation and a hint; the corrected version stays hidden until you ask for it. "What does this say?" translates what you actually wrote. No autocomplete and no suggestions while typing.
 - **Read (読む)**: paste Japanese text to get a per-sentence breakdown: words coloured by part of speech, plus the grammar patterns spotted in each sentence. English can be hidden, shown, or held back until you've had a go: in "Guess first" mode you write what you think a sentence means, and Claude tells you what you got right and what you misread before showing the translation.
+- **Play (遊ぶ)**: read the Japanese in a game as you play. The server screenshots the game's text box and reads it with a local OCR model when you press a hotkey, tap Capture, or let it watch for changes; lines copied by a text hooker (Textractor and similar) come in through the clipboard. Every device with the app open, a second monitor or your phone, shows each line as it arrives, with the same furigana, look-up and guess-first tools. Off by default; see "Play mode" below.
 - **Look up (辞書 / 文法)**: tap any word, or press "Look up", and a drawer slides in with the dictionary (about 191,000 JMdict entries, searchable by Japanese, kana, rōmaji or English) and the grammar reference (470 entries following Genki I, Genki II and Tobira, searchable by pattern, rōmaji or English idea such as "or", "have to", "even if"). Furigana and display settings are in the same drawer.
 
 Furigana, the dictionary, the grammar reference and the word-by-word breakdown run entirely on your machine. The writing check, translation and sentence explanations call the Claude API and need an Anthropic API key.
@@ -62,6 +63,38 @@ By default the server only answers on the computer it runs on. To use it from yo
 
 There is no login. Anyone who can reach the port can use the app, and every AI request is billed to your API key, so only expose it on a network you trust (a Tailscale tailnet is a good fit) and never forward the port to the internet.
 
+## Play mode (reading games)
+
+Play mode runs on the PC the game runs on. It is off by default because it takes screenshots of that PC and reads its clipboard, and the app has no login.
+
+**1. Install the extra packages** (in the backend's virtual environment):
+
+```bash
+pip install -r requirements-game.txt
+```
+
+This pulls in [manga-ocr](https://github.com/kha-white/manga-ocr), which needs PyTorch. With the default PyTorch it runs on the CPU (a second or two per capture). For GPU speed on an NVIDIA card, install a CUDA build of PyTorch first, using the command from https://pytorch.org/get-started/locally/, then run the line above. The first capture downloads the model (about 450 MB) from Hugging Face and takes a while; after that it is cached.
+
+**2. Switch it on**: add `SAKUBUN_GAME=1` to `.env` and restart the server.
+
+**3. Set the region**: open the Play tab, press "Set region", and drag a box around where the game shows its text. Save one region per game. Keep the box tight: the model reads one block of text, not a whole screen.
+
+**4. Capture**:
+
+- **Hotkey** (default `Ctrl+Shift+J`, changeable in capture setup): press it in the game. Windows only.
+- **Capture button**: the same thing from the app, including from your phone.
+- **Auto-watch**: the server watches the region and reads it when the text changes and then holds still. Hands-free, but busy backgrounds behind the text can trigger extra reads.
+- **Clipboard**: any Japanese text copied on the PC becomes a line. This is how text hookers such as Textractor deliver a visual novel's script, with no OCR errors.
+
+If the reader gets a character wrong, "Fix text" on the line corrects it and re-analyzes.
+
+Things to know:
+
+- Run the game in **borderless windowed** mode. Exclusive fullscreen often screenshots as a black picture.
+- Screenshot capture never touches the game's process. Text hookers do (they inject into the game), so do not use one on an online game with anti-cheat.
+- With Play mode on, anyone who can reach the server can see screenshots of the PC and the Japanese text you copy. Keep `SAKUBUN_HOST` on `127.0.0.1` or a private network such as your tailnet.
+- Captured lines are kept in memory only (the last 300) and are gone when the server restarts.
+
 ## Settings
 
 All read from `.env` (see `.env.example`).
@@ -74,6 +107,8 @@ All read from `.env` (see `.env.example`).
 | `SAKUBUN_EFFORT` | `medium` | How much the model thinks: `low`, `medium` or `high` |
 | `SAKUBUN_HOST` | `127.0.0.1` | Address the server listens on |
 | `SAKUBUN_PORT` | `8000` | Port |
+| `SAKUBUN_GAME` | off | Set to `1` to enable Play mode |
+| `SAKUBUN_GAME_HOTKEY` | `ctrl+shift+j` | Starting capture hotkey (the one saved in capture setup takes over) |
 
 AI requests only happen when you press a button (check, "what does this say", explain or check a guess, "ask Claude which structure…"). Each one is a single API call of a few thousand tokens at most.
 
@@ -104,9 +139,11 @@ cd backend && pip install -r requirements-dev.txt && pytest
 | `backend/app/dictionary.py` | Builds and searches the SQLite dictionary |
 | `backend/app/grammar.py` | Grammar search, lookup and pattern spotting |
 | `backend/app/ai.py` | Prompts and Claude API calls |
+| `backend/app/game/` | Play mode: screenshots, OCR, hotkey, clipboard, auto-watch and the live feed |
 | `backend/data/` | JMdict (four JSON files), KANJIDIC2 subset, grammar reference |
 | `frontend/src/App.jsx` | Page shell: the two views and the look-up drawer |
-| `frontend/src/views/` | Write and Read views; Dictionary and Grammar panes shown in the drawer |
+| `frontend/src/views/` | Write, Read and Play views; Dictionary and Grammar panes shown in the drawer |
+| `frontend/src/components/Sentence.jsx` | One analyzed sentence (words, patterns, guess-first), shared by Read and Play |
 | `frontend/src/components/Japanese.jsx` | Furigana rendering and shared pieces |
 | `frontend/src/settings.jsx` | Furigana and display preferences |
 
@@ -118,9 +155,11 @@ The first version of this app was a single static page published as a Claude art
 - Furigana comes from a tokenizer and is sometimes wrong for ambiguous readings.
 - AI checks and explanations can be wrong.
 - The real Claude API call has not been exercised in automated tests; they use canned answers.
+- Play mode's Windows parts (global hotkey, real screen capture, the Windows clipboard) and the OCR model have only been tested with stand-ins, not on a real Windows PC.
 
 ## Data and licenses
 
 - Dictionary: [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html) and [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project), © Electronic Dictionary Research and Development Group, CC BY-SA 4.0. The files in `backend/data/` derived from them are under the same license.
 - [Janome](https://github.com/mocobeta/janome) (Apache-2.0) with the IPA dictionary.
+- [manga-ocr](https://github.com/kha-white/manga-ocr) (Apache-2.0), [mss](https://github.com/BoboTiG/python-mss) (MIT), Pillow, pyperclip: Play mode only.
 - [WanaKana](https://github.com/WaniKani/WanaKana) (MIT) and [wanakana-python](https://github.com/starwort/wanakana) (MPL-2.0).

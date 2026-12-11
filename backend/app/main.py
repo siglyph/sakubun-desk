@@ -1,6 +1,7 @@
 """Sakubun Desk API. Serves the built React app from frontend/dist when it exists."""
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, HTTPException, Query
@@ -8,7 +9,9 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, analyzer, config, dictionary, grammar
+from . import ai, analyzer, config, dictionary, grammar, reading
+from .game import GameError
+from .game import routes as game
 
 
 @asynccontextmanager
@@ -16,15 +19,23 @@ async def lifespan(_: FastAPI):
     dictionary.ensure_built()
     grammar.load()
     analyzer.analyze("準備")          # load the tokenizer now, not on the first request
+    game.hub.bind_loop(asyncio.get_running_loop())
+    if config.GAME_ENABLED:
+        game.hub.start()
     yield
+    game.hub.stop()
 
 
 app = FastAPI(title="Sakubun Desk", lifespan=lifespan)
 
 
 @app.exception_handler(ai.AIError)
-async def ai_error(_, exc: ai.AIError):
+@app.exception_handler(GameError)
+async def known_error(_, exc):
     return JSONResponse(status_code=exc.status, content={"code": exc.code, "message": exc.message})
+
+
+app.include_router(game.router)
 
 
 class TextIn(BaseModel):
@@ -49,7 +60,8 @@ class QuestionIn(BaseModel):
 @app.get("/api/status")
 def status():
     return {"ai": {"enabled": config.ai_configured(), "model": config.MODEL},
-            "dictionary": {"entries": dictionary.count()}, "grammar": {"entries": len(grammar.ENTRIES)}}
+            "dictionary": {"entries": dictionary.count()}, "grammar": {"entries": len(grammar.ENTRIES)},
+            "game": {"enabled": config.GAME_ENABLED}}
 
 
 # ---- readings ----
@@ -62,9 +74,7 @@ def analyze(body: TextIn):
 @app.post("/api/read")
 def read(body: TextIn):
     """Text -> sentences, each with its words and the reference patterns spotted in it."""
-    return {"sentences": [{"text": s["text"], "items": analyzer.analyze(s["text"]),
-                           "detected": [grammar.brief(g) for g in grammar.detect(s["text"])]}
-                          for s in analyzer.split_sentences(body.text)]}
+    return {"sentences": reading.read(body.text)}
 
 
 # ---- dictionary ----
