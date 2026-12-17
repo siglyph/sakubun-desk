@@ -35,6 +35,11 @@ def fake_claude(tmp_path, monkeypatch):
             print(json.dumps({{**base, "is_error": True, "result": "Not logged in · Please run /login"}}))
         elif mode == "expired":
             print(json.dumps({{**base, "is_error": True, "result": "Failed to authenticate: OAuth session expired and could not be refreshed"}}))
+        elif mode == "credits-unless-sonnet":
+            if "sonnet" in sys.argv:
+                print(json.dumps({{**base, "result": "{{}}", "structured_output": {{"en": "From the fallback."}}}}))
+            else:
+                print(json.dumps({{**base, "is_error": True, "result": "You're out of usage credits. Switch to another model, or manage usage credits at https://claude.ai/settings/usage?from=cc_cli_limit_message, to continue."}}))
         elif mode == "limit":
             print(json.dumps({{**base, "is_error": True, "result": "Claude usage limit reached. Your limit will reset at 5pm."}}))
         elif mode == "crash":
@@ -48,6 +53,8 @@ def fake_claude(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "MODEL", "")
     monkeypatch.setattr(config, "EFFORT", "medium")
     monkeypatch.setattr(config, "SIGNIN_FLAG", tmp_path / ".claude-signin-needed")
+    monkeypatch.setattr(config, "FALLBACK_MODELS", ["sonnet"])
+    monkeypatch.setattr(llm.ClaudeCLI, "_limited", {})
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-reach-the-cli")
 
     def calls():
@@ -86,6 +93,24 @@ def test_failures_are_explained(fake_claude, monkeypatch, mode, code, status):
     with pytest.raises(llm.AIError) as e:
         llm.complete_json("x", SCHEMA)
     assert e.value.code == code and e.value.status == status
+
+
+def test_out_of_usage_falls_back_to_a_lighter_model(fake_claude, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "credits-unless-sonnet")
+    assert llm.complete_json("x", SCHEMA) == {"en": "From the fallback."}
+    first, second = fake_claude()
+    assert "--model" not in first["argv"] and second["argv"][second["argv"].index("--model") + 1] == "sonnet"
+    llm.complete_json("y", SCHEMA)                               # the exhausted model is skipped for a while
+    third = fake_claude()[2]
+    assert third["argv"][third["argv"].index("--model") + 1] == "sonnet" and len(fake_claude()) == 3
+
+
+def test_out_of_usage_everywhere_is_explained(fake_claude, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "limit")
+    with pytest.raises(llm.AIError) as e:
+        llm.complete_json("x", SCHEMA)
+    assert e.value.code == "rate_limited" and "claude.ai/settings/usage" in e.value.message and len(fake_claude()) == 2
+    assert not config.SIGNIN_FLAG.exists()                       # a limit is not a sign-in problem
 
 
 def test_expired_sign_in_is_flagged_for_the_launcher(fake_claude, monkeypatch):

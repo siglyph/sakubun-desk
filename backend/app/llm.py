@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 from . import config
@@ -103,15 +104,15 @@ class ClaudeCLI:
             ClaudeCLI._workdir = tempfile.mkdtemp(prefix="sakubun-ai-")   # no project files or CLAUDE.md here
         return ClaudeCLI._workdir
 
-    def args(self, schema: dict) -> tuple[list[str], bool]:
+    def args(self, schema: dict, model: str = "") -> tuple[list[str], bool]:
         path = self._locate()
         if not path:
             raise AIError("ai_disabled", f"AI features are off: {self.problem()}", 503)
         cmd, schema_on_cli = self.command(path)
         cmd += ["-p", "--output-format", "json", "--no-session-persistence", "--tools", "",
                 "--strict-mcp-config", "--disable-slash-commands", "--system-prompt", SYSTEM]
-        if config.MODEL:
-            cmd += ["--model", config.MODEL]
+        if model:
+            cmd += ["--model", model]
         if config.EFFORT:
             cmd += ["--effort", config.EFFORT]
         if schema_on_cli:
@@ -141,21 +142,44 @@ class ClaudeCLI:
         except OSError:
             pass
 
+    LIMIT_SIGNS = ("usage limit", "rate limit", "limit reached", "limit will reset", "out of usage", "usage credits",
+                   "switch to another model", "settings/usage", "weekly limit", "overloaded")
+
     @classmethod
     def _failure(cls, text: str) -> AIError:
         low = text.lower()
+        if any(s in low for s in cls.LIMIT_SIGNS):          # checked first: these messages are specific
+            return AIError("rate_limited", "Your Claude plan’s usage limit has been reached"
+                           f"{', also for the lighter fallback model' if config.FALLBACK_MODELS else ''}. It resets after a "
+                           "few hours (a weekly limit after a few days); claude.ai/settings/usage shows when. "
+                           f"Claude Code said: {text.strip()[:200]}", 429)
         if any(s in low for s in cls.AUTH_SIGNS):
             cls._signin_needed(True)
             return AIError("auth", "Claude Code needs you to sign in again (its sign-in has expired or was never finished). "
                            "Close the Sakubun Desk window and start it again: it will open the Claude sign-in page. "
                            "Or run `claude auth login` in a terminal.", 401)
-        if any(s in low for s in ("usage limit", "rate limit", "limit reached", "limit will reset", "overloaded")):
-            return AIError("rate_limited", f"Your Claude plan’s usage limit has been reached or Claude is busy. "
-                           f"Try again later. ({text.strip()[:200]})", 429)
         return AIError("cli_failed", f"Claude Code returned an error: {text.strip()[:300] or 'no details'}")
 
+    # Models whose usage ran out recently, and when; they are skipped for a while instead of failing every request.
+    _limited: dict[str, float] = {}
+    LIMIT_PAUSE = 30 * 60
+
     def complete_json(self, prompt: str, schema: dict) -> dict:
-        cmd, schema_on_cli = self.args(schema)
+        """Ask the main model; if the plan's usage for it has run out, ask the fallback model(s) instead."""
+        now = time.time()
+        models = [config.MODEL] + [m for m in config.FALLBACK_MODELS if m != config.MODEL]
+        ready = [m for m in models if now - ClaudeCLI._limited.get(m, 0) > self.LIMIT_PAUSE] or models[-1:]
+        for i, model in enumerate(ready):
+            try:
+                return self._ask(prompt, schema, model)
+            except AIError as e:
+                if e.code != "rate_limited" or i == len(ready) - 1:
+                    raise
+                ClaudeCLI._limited[model] = time.time()
+        raise AIError("rate_limited", "Your Claude plan’s usage limit has been reached.", 429)   # not reached
+
+    def _ask(self, prompt: str, schema: dict, model: str) -> dict:
+        cmd, schema_on_cli = self.args(schema, model)
         if not schema_on_cli:
             prompt += ("\n\nReply with only one JSON object, no other text, matching this JSON Schema:\n"
                        + json.dumps(schema, ensure_ascii=False))

@@ -18,6 +18,8 @@ CLAUDE_PATH = os.getenv("SAKUBUN_CLAUDE_PATH", "").strip()
 # Model name or alias (sonnet, opus, haiku). Empty: Claude Code's own default model.
 MODEL = os.getenv("SAKUBUN_MODEL", "").strip()
 EFFORT = os.getenv("SAKUBUN_EFFORT", "medium").strip()
+# Tried in order when the main model reports that the Claude plan's usage for it has run out.
+FALLBACK_MODELS = [m.strip() for m in os.getenv("SAKUBUN_FALLBACK_MODEL", "sonnet").split(",") if m.strip()]
 # Only needed for an API key that is not tied to one workspace (the API then asks which to bill).
 WORKSPACE_ID = os.getenv("ANTHROPIC_WORKSPACE_ID", "").strip()
 # Game mode screenshots the PC and reads its clipboard, and the app has no login, so it is off

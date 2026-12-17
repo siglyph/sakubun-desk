@@ -158,6 +158,7 @@ All read from `.env` (see `.env.example`).
 | `SAKUBUN_AI` | `claude-cli` | What answers the AI requests: `claude-cli` or `anthropic-api` |
 | `SAKUBUN_CLAUDE_PATH` | found on PATH | Full path to the `claude` program, if it isn't on PATH |
 | `SAKUBUN_MODEL` | Claude Code's default | Model name or alias, such as `sonnet`, `opus` or `haiku`. Lighter models use less of your plan |
+| `SAKUBUN_FALLBACK_MODEL` | `sonnet` | Used automatically when your plan's usage for the main model runs out (comma-separated list; empty to turn off) |
 | `SAKUBUN_EFFORT` | `medium` | How much the model thinks: `low`, `medium` or `high` |
 | `ANTHROPIC_API_KEY` | none | Only for `SAKUBUN_AI=anthropic-api` |
 | `ANTHROPIC_WORKSPACE_ID` | none | Only for `anthropic-api`, when the key is not tied to one workspace |
