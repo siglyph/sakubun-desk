@@ -1,0 +1,227 @@
+"""Scene mode with the screen, the text finder, the reader and the freeze window replaced by stand-ins."""
+import asyncio
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from app import config
+from app.game import routes as game
+from app.game.hub import Hub
+from app.game.scene import group_lines
+from app.main import app
+
+DIALOGUE = [(480, 49, 1053, 102), (480, 124, 1290, 169)]                 # two lines of one speech
+BUTTONS = [(685, 410, 1132, 457), (571, 558, 1246, 613), (758, 874, 1052, 919)]
+
+
+class FakeScreen:
+    def available(self):
+        return ""
+
+    def monitors(self):
+        return [{"id": 1, "width": 2000, "height": 1577, "left": 0, "top": 0},
+                {"id": 2, "width": 1920, "height": 1080, "left": -1920, "top": 0}]
+
+    def grab(self, monitor):
+        self.monitor = monitor
+        return Image.new("RGB", (2000, 1577), "black")
+
+
+class FakeFinder:
+    name = "fake"
+
+    def __init__(self, rects):
+        self.rects = rects
+
+    def available(self):
+        return ""
+
+    def find(self, image):
+        return list(self.rects)
+
+
+class FakeOcr:
+    name, state = "fake", "ready"
+
+    def __init__(self, *texts):
+        self.texts = list(texts)
+
+    def available(self):
+        return ""
+
+    def read(self, image):
+        return self.texts.pop(0) if self.texts else ""
+
+
+class FakeFreezer:
+    def __init__(self):
+        self.visible, self.shown = False, []
+
+    def problem(self):
+        return ""
+
+    def start(self):
+        pass
+
+    def stop(self):
+        pass
+
+    def show(self, scene_id, rank):
+        self.visible = True
+        self.shown.append((scene_id, rank))
+
+    def hide(self):
+        self.visible = False
+
+
+@pytest.fixture
+def hub(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "GAME_ENABLED", True)
+    h = Hub(screen=FakeScreen(), engine=FakeOcr("ダーリン。地獄のお酒で、死んじゃうくらいに酔わせてあげる。", "次のラウンドに挑む", "５００", "探索を続ける"),
+            read_clipboard=lambda: "", settings_path=tmp_path / "game.json",
+            finder=FakeFinder(DIALOGUE + BUTTONS), freezer=FakeFreezer())
+    monkeypatch.setattr(game, "hub", h)
+    return h
+
+
+def wait_read(hub, scene_id):
+    deadline = time.time() + 5
+    while any(b["status"] == "reading" for b in hub.scenes.get(scene_id)["blocks"]):
+        assert time.time() < deadline
+        time.sleep(0.02)
+    return hub.scenes.get(scene_id)
+
+
+def test_lines_of_one_speech_are_grouped_and_buttons_are_not():
+    blocks = group_lines(BUTTONS + DIALOGUE)
+    assert blocks[0] == DIALOGUE and [b for b in blocks[1:]] == [[r] for r in BUTTONS]
+
+
+def test_vertical_lines_stay_separate():
+    vertical = [(900, 100, 950, 600), (840, 100, 890, 600)]                 # 縦書き columns
+    assert len(group_lines(vertical)) == 2
+
+
+def test_scene_is_found_grouped_and_read(hub):
+    scene = hub.scenes.capture("button")
+    assert [b["lines"] for b in scene["blocks"]] == [2, 1, 1, 1] and all(b["status"] == "reading" for b in scene["blocks"])
+    assert scene["image"] == f"/api/game/scenes/{scene['id']}/image" and "_px" not in scene["blocks"][0]
+    done = wait_read(hub, scene["id"])
+    assert [b["status"] for b in done["blocks"]] == ["done", "done", "empty", "done"]     # "５００" has no Japanese
+    assert done["blocks"][0]["sentences"][0]["items"] and 0.2 < done["blocks"][0]["x"] < 0.3
+    assert hub.scenes.picture(scene["id"])[:2] == b"\xff\xd8"                          # a JPEG for the app
+
+
+def test_blocks_reach_the_feed_as_they_are_read(hub):
+    async def run():
+        hub.bind_loop(asyncio.get_running_loop())
+        q = hub.subscribe()
+        await asyncio.to_thread(hub.scenes.capture, "button")
+        events = [await asyncio.wait_for(q.get(), 3) for _ in range(5)]
+        hub.unsubscribe(q)
+        return events
+    events = asyncio.run(run())
+    assert events[0]["type"] == "scene" and {e["type"] for e in events[1:]} == {"scene_block"}
+    assert events[1]["block"]["text"].startswith("ダーリン")
+
+
+def test_scene_hotkey_freezes_then_closes(hub):
+    hub.scenes.hotkey_pressed()                                               # capture + freeze over the game
+    assert hub.scenes.freezer.shown == [(1, 1)]                               # monitor 1 is second from the left
+    hub.scenes.hotkey_pressed()                                               # pressed again: back to the game
+    assert hub.scenes.freezer.visible is False and len(hub.scenes.items) == 1
+    hub.set_scene_settings(freeze=False)
+    hub.scenes.hotkey_pressed()
+    assert len(hub.scenes.freezer.shown) == 1 and len(hub.scenes.items) == 2   # captured, not frozen
+
+
+def test_scene_monitor_follows_the_setting_or_the_region(hub):
+    hub.scenes.capture()
+    assert hub.screen.monitor == 1
+    hub.save_region("VN", {"monitor": 2, "x": 0.1, "y": 0.7, "w": 0.8, "h": 0.2})
+    hub.scenes.capture()
+    assert hub.screen.monitor == 2
+    hub.set_scene_settings(monitor=1)
+    hub.scenes.capture()
+    assert hub.screen.monitor == 1
+
+
+def test_hotkeys_must_differ(hub):
+    from app.game import GameError
+    with pytest.raises(GameError, match="Visual novel"):
+        hub.set_scene_settings(hotkey_combo="ctrl+shift+j")
+    with pytest.raises(GameError, match="Scene hotkey"):
+        hub.set_hotkey("ctrl+shift+k")
+
+
+def test_scene_routes(hub):
+    with TestClient(app) as client:
+        status = client.get("/api/game/status").json()["scene"]
+        assert status["hotkey"] == "ctrl+shift+k" and status["freeze"] is True and status["problem"] == ""
+        scene = client.post("/api/game/scenes", json={}).json()["scene"]
+        assert hub.scenes.freezer.shown == []                                 # from the app: no freeze unless asked
+        wait_read(hub, scene["id"])
+        assert client.get(scene["image"]).headers["content-type"] == "image/jpeg"
+        assert client.get(f"/api/game/scenes/{scene['id']}").json()["scene"]["blocks"][1]["text"] == "次のラウンドに挑む"
+        fixed = client.patch(f"/api/game/scenes/{scene['id']}/blocks/3", json={"text": "５ラウンド先に挑む"}).json()["block"]
+        assert fixed["status"] == "done" and fixed["edited"] and fixed["sentences"]
+        assert len(client.get("/api/game/scenes").json()["scenes"]) == 1
+        assert client.post("/api/game/scene-settings", json={"hotkey": "ctrl+alt+k", "freeze": False}).json()["scene"]["hotkey"] == "ctrl+alt+k"
+        client.post("/api/game/freeze/close")
+        client.delete(f"/api/game/scenes/{scene['id']}")
+        assert client.get(f"/api/game/scenes/{scene['id']}").status_code == 404
+
+
+def test_scene_mode_reports_missing_packages(hub):
+    hub.scenes.finder.available = lambda: "the rapidocr_onnxruntime package is not installed"
+    from app.game import GameError
+    with pytest.raises(GameError, match="rapidocr"):
+        hub.scenes.capture()
+    assert "rapidocr" in hub.status()["scene"]["problem"]
+
+
+def test_freeze_window_program_follows_commands(monkeypatch, capsys):
+    """The window program itself, with pywebview replaced: open, reuse, move to another monitor, quit."""
+    import io
+    import json
+    import sys
+    import types
+
+    from app.game import freeze
+
+    class Win:
+        def __init__(self, kw):
+            self.kw, self.calls = kw, []
+
+        def load_url(self, url): self.calls.append(("load", url))
+        def show(self): self.calls.append("show")
+        def hide(self): self.calls.append("hide")
+        def destroy(self):
+            self.calls.append("destroy")
+            fake.windows.remove(self)
+
+    left, main = types.SimpleNamespace(x=-1920, y=0, width=1920, height=1080), types.SimpleNamespace(x=0, y=0, width=2560, height=1440)
+    fake, made = types.SimpleNamespace(screens=[main, left], windows=[]), []
+
+    def create_window(title, **kw):
+        made.append(Win(kw))
+        fake.windows.append(made[-1])
+        return made[-1]
+    fake.create_window = create_window
+    fake.start = lambda func: func()
+    monkeypatch.setitem(sys.modules, "webview", fake)
+    commands = [{"cmd": "show", "scene": 3, "screen": 1}, {"cmd": "hide"}, {"cmd": "show", "scene": 4, "screen": 1},
+                {"cmd": "show", "scene": 5, "screen": 0}, {"cmd": "quit"}]
+    monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(c) + "\n" for c in commands)))
+    freeze.main(8123)
+    anchor, first, second = made
+    assert anchor.kw["hidden"] is True
+    # Monitors count from the left, like the screenshots: 1 is the main one, 0 the one to its left.
+    assert first.kw["url"] == "http://127.0.0.1:8123/#freeze-3" and first.kw["screen"] is main and first.kw["fullscreen"]
+    assert first.calls == ["hide", ("load", "http://127.0.0.1:8123/#freeze-4"), "show", "destroy"]
+    assert second.kw["screen"] is left and second.kw["url"].endswith("#freeze-5")
+    assert fake.windows == []                       # quitting closes everything
+    events = [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()]
+    assert events == ["shown", "hidden", "shown", "shown"]

@@ -52,6 +52,16 @@ class TextIn(BaseModel):
     text: str = Field(min_length=1, max_length=2000)
 
 
+class SceneIn(BaseModel):
+    freeze: bool = False                  # also show the frozen frame over the game on the PC
+
+
+class SceneSettingsIn(BaseModel):
+    hotkey: str | None = Field(default=None, max_length=40)
+    freeze: bool | None = None
+    monitor: int | None = Field(default=None, ge=0, le=16)      # 0: the Visual novel region's monitor
+
+
 @router.get("/status")
 def status():
     return hub.status()
@@ -134,6 +144,69 @@ def delete_line(line_id: int):
 @on.delete("/lines")
 def clear_lines():
     hub.clear()
+    return {"ok": True}
+
+
+# ---- Scene mode ----
+@on.post("/scenes")
+def capture_scene(body: SceneIn):
+    """Screenshot the whole monitor, find its text and start reading it (the scene hotkey does the same)."""
+    return {"scene": hub.scenes.capture("button", freeze=body.freeze)}
+
+
+@on.get("/scenes")
+def scenes():
+    return {"scenes": [hub.scenes.public(s) for s in reversed(hub.scenes.items)]}
+
+
+def _scene(scene_id: int) -> dict:
+    scene = hub.scenes.get(scene_id)
+    if not scene:
+        raise GameError("not_found", "That scene is no longer kept (only the last 20 are).", 404)
+    return scene
+
+
+@on.get("/scenes/{scene_id}")
+def scene(scene_id: int):
+    return {"scene": hub.scenes.public(_scene(scene_id))}
+
+
+@on.get("/scenes/{scene_id}/image")
+def scene_image(scene_id: int):
+    picture = hub.scenes.picture(scene_id)
+    if picture is None:
+        raise GameError("not_found", "That scene's picture is no longer kept.", 404)
+    return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@on.patch("/scenes/{scene_id}/blocks/{block_id}")
+def edit_scene_block(scene_id: int, block_id: int, body: TextIn):
+    return {"block": hub.scenes.edit_block(scene_id, block_id, body.text)}
+
+
+@on.delete("/scenes/{scene_id}")
+def delete_scene(scene_id: int):
+    hub.scenes.delete(scene_id)
+    return {"ok": True}
+
+
+@on.delete("/scenes")
+def clear_scenes():
+    hub.scenes.clear()
+    return {"ok": True}
+
+
+@on.post("/scene-settings")
+def scene_settings(body: SceneSettingsIn):
+    hub.set_scene_settings(body.hotkey, body.freeze, body.monitor)
+    return hub.status()
+
+
+@on.post("/freeze/close")
+def close_freeze():
+    """Close the frozen frame over the game (Esc in the frozen frame calls this)."""
+    if hub.scenes.freezer:
+        hub.scenes.freezer.hide()
     return {"ok": True}
 
 

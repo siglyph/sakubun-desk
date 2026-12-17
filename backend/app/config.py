@@ -26,6 +26,7 @@ WORKSPACE_ID = os.getenv("ANTHROPIC_WORKSPACE_ID", "").strip()
 # unless switched on here.
 GAME_ENABLED = os.getenv("SAKUBUN_GAME", "").strip().lower() in ("1", "true", "on", "yes")
 GAME_HOTKEY = os.getenv("SAKUBUN_GAME_HOTKEY", "ctrl+shift+j").strip() or "ctrl+shift+j"
+SCENE_HOTKEY = os.getenv("SAKUBUN_SCENE_HOTKEY", "ctrl+shift+k").strip() or "ctrl+shift+k"
 FRONTEND_DIST = ROOT / "frontend" / "dist"
 # Left by the server when Claude Code's sign-in has failed or expired; the launcher sees it on the
 # next start and opens the Claude sign-in page.

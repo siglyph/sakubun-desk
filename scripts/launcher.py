@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import os
 import shutil
 import socket
@@ -191,6 +192,95 @@ def install_packages(game: bool) -> None:
     if result.returncode != 0:
         raise Stop("Installing the packages failed (see the messages above). Check the internet connection and try again.")
     marker.write_text(want, encoding="utf-8")
+
+
+# ---------- GPU build of PyTorch (Play mode on a gaming PC) ----------
+# PyTorch from PyPI has no NVIDIA support on Windows, so the text reader runs on the processor. The builds that
+# use the graphics card live on PyTorch's own server, one folder per CUDA version. Newest first. The newest
+# PyTorch is usually only in the newest folders, so an older driver gets an older (still fine) PyTorch.
+TORCH_INDEX = "https://download.pytorch.org/whl/"
+TORCH_CUDA = ("cu135", "cu134", "cu132", "cu130", "cu129", "cu128", "cu126", "cu124")
+
+
+def nvidia_cuda() -> tuple[int, int] | None:
+    """The newest CUDA version the NVIDIA driver supports, or None when there is no NVIDIA card."""
+    tool = shutil.which("nvidia-smi")
+    if not tool:
+        return None
+    try:
+        out = subprocess.run([tool], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    m = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", out)
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+
+def torch_info() -> dict | None:
+    """What the app's PyTorch is: its version, the CUDA it was built for, and whether it can use the card."""
+    code = ("import json, torch; print(json.dumps({'version': torch.__version__, 'cuda': torch.version.cuda, "
+            "'gpu': torch.cuda.is_available()}))")
+    result = subprocess.run([str(venv_python()), "-c", code], capture_output=True, text=True)
+    if result.returncode != 0:
+        return None
+    try:
+        return json.loads(result.stdout.strip().splitlines()[-1])
+    except (ValueError, IndexError):
+        return None
+
+
+def cuda_builds(driver: tuple[int, int]) -> list[str]:
+    """The CUDA folders the driver can run, newest first (cu128 needs a driver for CUDA 12.8 or newer)."""
+    return [tag for tag in TORCH_CUDA if (int(tag[2:-1]), int(tag[-1])) <= driver]
+
+
+def newest_torch(tag: str) -> str | None:
+    """The newest PyTorch in one CUDA folder that suits this Python and system, like '2.14.1+cu126'."""
+    result = subprocess.run([str(venv_python()), "-m", "pip", "index", "versions", "torch", "--disable-pip-version-check",
+                             "--index-url", TORCH_INDEX + tag], capture_output=True, text=True)
+    m = re.match(r"torch \(([^)]+)\)", result.stdout.strip()) if result.returncode == 0 else None
+    return m.group(1) if m else None
+
+
+def setup_gpu(state: dict, force: bool) -> None:
+    """On a PC with an NVIDIA card, offer the PyTorch build that reads text on the card (Scene mode needs it)."""
+    driver = nvidia_cuda()
+    if driver is None:
+        return
+    info = torch_info()
+    if info is None or info["gpu"]:
+        return
+    if info["cuda"]:
+        # It is already a GPU build; the card or driver is the problem, and downloading it again won't help.
+        if not state.get("gpu_warned"):
+            say("Note: PyTorch can't use the NVIDIA card. Updating the NVIDIA driver usually fixes this.")
+            state["gpu_warned"] = True
+        return
+    answers = state.setdefault("answers", {})
+    if "gpu_torch" in answers and not force:
+        return
+    step("Use the NVIDIA graphics card (optional)")
+    say("Play mode is reading text on the processor. The graphics card version of PyTorch reads several")
+    say("times faster, which Scene mode needs. It is a download of about 3 GB.")
+    yes = ask("Download the graphics card version now?", True)
+    answers["gpu_torch"] = yes
+    save_state(state)
+    if not yes:
+        return
+    for tag in cuda_builds(driver):
+        version = newest_torch(tag)
+        if not version:
+            continue
+        say(f"Installing PyTorch {version} (for CUDA {tag[2:-1]}.{tag[-1]})...")
+        # The exact build, so pip can't pick the processor-only one from PyPI instead; PyPI stays available
+        # for anything else it needs.
+        subprocess.run([str(venv_python()), "-m", "pip", "install", "--disable-pip-version-check", f"torch=={version}",
+                        "--index-url", TORCH_INDEX + tag, "--extra-index-url", "https://pypi.org/simple"])
+        now = torch_info()
+        if now and now["gpu"]:
+            say("PyTorch now uses the graphics card.")
+            return
+    say("Couldn't get a graphics card build of PyTorch working; Play mode keeps using the processor.")
+    say("Updating the NVIDIA driver and running Update again may fix this.")
 
 
 # ---------- Claude Code (the AI features) ----------
@@ -611,6 +701,8 @@ def main(argv: list[str] | None = None) -> int:
         ensure_venv()
         ask_play_mode(state, force=args.setup)
         install_packages(game_enabled())
+        if game_enabled():
+            setup_gpu(state, force=args.setup)
         claude_dir = setup_claude(state, setup_pass)
         ask_shortcut(state, force=args.setup)
         state["setup_done"] = True

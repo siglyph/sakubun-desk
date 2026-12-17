@@ -4,7 +4,7 @@ A self-hosted web app for practicing Japanese writing and taking apart sentences
 
 - **Write (書く)**: one text box. Type Japanese, then "Read back" to see the same box with furigana, or "Check" when you're done. Problems are underlined with an explanation and a hint; the corrected version stays hidden until you ask for it. "What does this say?" translates what you actually wrote. No autocomplete and no suggestions while typing.
 - **Read (読む)**: paste Japanese text to get a per-sentence breakdown: words coloured by part of speech, plus the grammar patterns spotted in each sentence. English can be hidden, shown, or held back until you've had a go: in "Guess first" mode you write what you think a sentence means, and the AI tells you what you got right and what you misread before showing the translation.
-- **Play (遊ぶ)**: read the Japanese in a game as you play. The server screenshots the game's text box and reads it with a local OCR model when you press a hotkey, tap Capture, or let it watch for changes; lines copied by a text hooker (Textractor and similar) come in through the clipboard. Every device with the app open, a second monitor or your phone, shows each line as it arrives, with the same furigana, look-up and guess-first tools. Off by default; see "Play mode" below.
+- **Play (遊ぶ)**: read the Japanese in a game as you play. The server screenshots the game's text box and reads it with a local OCR model when you press a hotkey, tap Capture, or let it watch for changes; lines copied by a text hooker (Textractor and similar) come in through the clipboard. For games with text anywhere on the screen, Scene mode captures the whole screen and boxes every piece of text, and on a Windows gaming PC it can freeze the game's screen so you can point at the text. Every device with the app open, a second monitor or your phone, shows each line as it arrives, with the same furigana, look-up and guess-first tools. Off by default; see "Play mode" below.
 - **Look up (辞書 / 文法)**: tap any word, or press "Look up", and a drawer slides in with the dictionary (about 191,000 JMdict entries, searchable by Japanese, kana, rōmaji or English) and the grammar reference (470 entries following Genki I, Genki II and Tobira, searchable by pattern, rōmaji or English idea such as "or", "have to", "even if"). Furigana and display settings are in the same drawer.
 
 Furigana, the dictionary, the grammar reference and the word-by-word breakdown run entirely on your machine. The writing check, translation, sentence explanations and guess grading are done by an AI. By default that is Claude, through the Claude Code command-line tool signed in with your own Claude account, so it uses your Claude plan and needs no API key. See "AI features" below.
@@ -149,6 +149,28 @@ Things to know:
 - With Play mode on, anyone who can reach the server can see screenshots of the PC and the Japanese text you copy. Keep `SAKUBUN_HOST` on `127.0.0.1` or a private network such as your tailnet.
 - Captured lines are kept in memory only (the last 300) and are gone when the server restarts.
 
+### Two kinds of games: Visual novel and Scene
+
+The Play tab has a switch at the top.
+
+- **Visual novel** is everything above: the text always appears in the same box, so you mark that box once and each capture reads it as one line.
+- **Scene** is for games whose text can be anywhere: menus, signs, item names, quest logs, speech bubbles. A capture takes the whole screen, finds every piece of text on it, and reads each one. The screenshot shows up in the feed (on your phone or second monitor too) with a box around each piece of text; tap a box to see its reading, meanings and grammar. Lines that belong together, like a two-line speech, are joined into one box.
+
+Scene mode is meant for a gaming PC with an NVIDIA graphics card. Finding the text takes about a second on a processor; reading it is several times faster on the graphics card. When the launcher sees an NVIDIA card and the app's PyTorch can't use it, it offers the graphics card build (about 3 GB). To do it by hand, install the build for your CUDA version from [pytorch.org](https://pytorch.org/get-started/locally/) into the backend's virtual environment.
+
+**Capturing a scene**:
+
+- **Hotkey** (default `Ctrl+Shift+K`, changeable under Settings in Scene mode; it must differ from the Visual novel hotkey): press it in the game. Windows only.
+- **Capture scene**: the same thing from the app or your phone. It never freezes the screen, since you aren't at the PC.
+
+**Freeze-frame** (Windows, on by default): pressing the hotkey also freezes the screen. A window shows the screenshot exactly over the game, with a box around each piece of text. Point at a box to see what it says, click it to keep it open, and click a word for its dictionary entry or a pattern for its grammar. Press `Esc` or the hotkey again to go back to the game; the scene stays in the feed. If the game runs on a second monitor, choose that monitor under Settings (by default Scene mode uses the Visual novel region's monitor, or the main one).
+
+Things to know:
+
+- Run the game in **borderless windowed** mode, both for the screenshot and so the freeze-frame window can cover it.
+- Scenes are kept in memory only (the last 20).
+- Tested on one real game screenshot (a menu with 8 text lines over character art): every line was found and no artwork was mistaken for text; 5 of the 7 boxes read exactly, and the two with numbers in brackets in a narrow font came out slightly wrong ("Fix text" corrects them). Vertical text, small HUD numbers and text on very busy backgrounds haven't been tested.
+
 ## Settings
 
 All read from `.env` (see `.env.example`).
@@ -167,6 +189,7 @@ All read from `.env` (see `.env.example`).
 | `SAKUBUN_UPDATE_BRANCH` | the downloaded one | Which version "Update Sakubun Desk" downloads when the folder isn't a Git clone (normally `main`) |
 | `SAKUBUN_GAME` | off | Set to `1` to enable Play mode |
 | `SAKUBUN_GAME_HOTKEY` | `ctrl+shift+j` | Starting capture hotkey (the one saved in capture setup takes over) |
+| `SAKUBUN_SCENE_HOTKEY` | `ctrl+shift+k` | Starting Scene mode hotkey (the one saved in Scene settings takes over) |
 
 AI requests only happen when you press a button (check, "what does this say", explain or check a guess, "ask Claude which structure…"). Each one is a single request; through Claude Code they took about 5 to 20 seconds in testing.
 
@@ -199,10 +222,12 @@ cd backend && pip install -r requirements-dev.txt && pytest
 | `backend/app/ai.py` | The prompts and answer formats for each AI feature |
 | `backend/app/llm.py` | Who answers them: Claude Code CLI or the Claude API (and later a local model) |
 | `backend/app/game/` | Play mode: screenshots, text-box reshaping and OCR, hotkey, clipboard, auto-watch and the live feed |
+| `backend/app/game/scene.py`, `freeze.py` | Scene mode: finding text anywhere on the screen, and the freeze-frame window |
 | `backend/data/` | JMdict (four JSON files), KANJIDIC2 subset, grammar reference |
 | `frontend/src/App.jsx` | Page shell: the two views and the look-up drawer |
 | `frontend/src/views/` | Write, Read and Play views; Dictionary and Grammar panes shown in the drawer |
 | `frontend/src/components/Sentence.jsx` | One analyzed sentence (words, patterns, guess-first), shared by Read and Play |
+| `frontend/src/components/SceneView.jsx` | A scene's screenshot with its text boxes, shared by the Play feed and the freeze-frame window |
 | `frontend/src/components/Japanese.jsx` | Furigana rendering and shared pieces |
 | `frontend/src/settings.jsx` | Furigana and display preferences |
 | `frontend/dist/` | The built web page (committed; rebuilt by `.github/workflows/build-frontend.yml`) |
@@ -218,11 +243,13 @@ The first version of this app was a single static page published as a Claude art
 - Furigana comes from a tokenizer and is sometimes wrong for ambiguous readings.
 - AI checks and explanations can be wrong.
 - The automated tests use canned AI answers. Each AI feature was also run once for real through Claude Code on Linux; the Windows-specific handling of the `claude` program is only covered by tests.
-- Play mode's Windows parts (global hotkey, real screen capture, the Windows clipboard) have only been tested with stand-ins, not on a real Windows PC. The OCR model was run for real, but on rendered test images with a plain font, not on real game screens; stylized fonts and text over busy scenery will read less reliably.
+- Scene mode's freeze-frame window, its hotkey and the graphics card speed-up have only been tested with stand-ins, not on a real Windows PC.
+- Play mode's Windows parts (global hotkey, real screen capture, the Windows clipboard) were built and tested with stand-ins; Visual novel capture has since been used on a real Windows PC. The OCR model was run for real, but on rendered test images with a plain font, not on real game screens; stylized fonts and text over busy scenery will read less reliably.
 
 ## Data and licenses
 
 - Dictionary: [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html) and [KANJIDIC2](https://www.edrdg.org/wiki/index.php/KANJIDIC_Project), © Electronic Dictionary Research and Development Group, CC BY-SA 4.0. The files in `backend/data/` derived from them are under the same license.
 - [Janome](https://github.com/mocobeta/janome) (Apache-2.0) with the IPA dictionary.
 - [manga-ocr](https://github.com/kha-white/manga-ocr) (Apache-2.0), [mss](https://github.com/BoboTiG/python-mss) (MIT), Pillow, pyperclip: Play mode only.
+- [RapidOCR](https://github.com/RapidAI/RapidOCR) (Apache-2.0, with PaddleOCR's text detection model) and [pywebview](https://github.com/r0x0r/pywebview) (BSD-3-Clause): Scene mode only.
 - [WanaKana](https://github.com/WaniKani/WanaKana) (MIT) and [wanakana-python](https://github.com/starwort/wanakana) (MPL-2.0).

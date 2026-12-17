@@ -11,18 +11,20 @@ from collections import deque
 
 from .. import analyzer, config, reading
 from . import GameError, capture, clipboard, hotkey, store
+from .freeze import FreezeWindow
 from .ocr import MangaOcrEngine
+from .scene import Scenes
 from .watch import Watcher
 
 MAX_LINES = 300
 MAX_TEXT = 2000
-SOURCES = ("clipboard", "hotkey", "watch")
+SOURCES = ("clipboard", "hotkey", "watch", "scene")     # "scene" is the scene hotkey
 
 
 class Hub:
-    """One per server. `screen`, `engine` and `read_clipboard` can be swapped out in tests."""
+    """One per server. `screen`, `engine`, `read_clipboard`, `finder` and `freezer` can be swapped out in tests."""
 
-    def __init__(self, screen=None, engine=None, read_clipboard=None, settings_path=store.PATH):
+    def __init__(self, screen=None, engine=None, read_clipboard=None, settings_path=store.PATH, finder=None, freezer=None):
         self.screen = screen or capture.ScreenSource()
         self.engine = engine or MangaOcrEngine()
         self.read_clipboard = read_clipboard or clipboard.default_reader()
@@ -31,13 +33,15 @@ class Hub:
         self.lines: deque[dict] = deque(maxlen=MAX_LINES)
         self._next_id = 1
         self._lock = threading.RLock()            # guards lines and settings
-        self._busy = threading.Lock()             # one screenshot-and-read at a time
+        self._busy = threading.Lock()             # one Visual novel screenshot-and-read at a time
+        self.engine_lock = threading.Lock()       # the reader is used by one capture at a time
         self._subscribers: set[asyncio.Queue] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._threads: dict[str, object] = {}
         self.notice = ""                          # the last problem worth showing in the app
         self._skipped = ""                        # why the last add_line returned nothing
         self.running = False
+        self.scenes = Scenes(self, finder=finder, freezer=freezer if freezer is not None else FreezeWindow(config.PORT))
 
     # ---- live feed ----
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
@@ -152,7 +156,8 @@ class Hub:
         try:
             if getattr(self.engine, "state", "ready") == "not_loaded":
                 self._say("Loading the OCR model. The first capture takes a while.")
-            text = self.engine.read(image)
+            with self.engine_lock:
+                text = self.engine.read(image)
             if self.notice:
                 self._say("")
             return self.add_line(text, source)
@@ -179,7 +184,7 @@ class Hub:
             seen = layout.prepare(image)
         except Exception:                        # numpy missing, or a picture the text finder can't handle
             seen = image
-        with self._busy:
+        with self.engine_lock:
             try:
                 text = self._clean(self.engine.read(image))
             except Exception as e:
@@ -222,8 +227,10 @@ class Hub:
         """Why a source cannot run here, or an empty string."""
         if name == "clipboard":
             return "" if self.read_clipboard else "the pyperclip package is not installed"
-        if name == "hotkey" and not hotkey.supported():
+        if name in ("hotkey", "scene") and not hotkey.supported():
             return "global hotkeys only work when the server runs on Windows"
+        if name == "scene":
+            return self.scenes.problem()
         return self.screen.available() or self.engine.available()
 
     def _stop(self, name: str) -> None:
@@ -239,11 +246,13 @@ class Hub:
             thread = clipboard.ClipboardListener(self.read_clipboard, lambda text: self.add_line(text, "clipboard"))
         elif name == "watch":
             thread = Watcher(self._grab_region, self._watch_saw)
+        elif name == "scene":
+            thread = hotkey.Hotkey(self.settings["scene_hotkey"], self.scenes.hotkey_pressed)
         else:
             thread = hotkey.Hotkey(self.settings["hotkey"], self._hotkey_pressed)
         thread.start()
         self._threads[name] = thread
-        if name == "hotkey" and thread.wait_ready():
+        if name in ("hotkey", "scene") and thread.wait_ready():
             self.notice = thread.error
             self._threads.pop(name, None)
 
@@ -251,11 +260,39 @@ class Hub:
         self.running = True
         for name in SOURCES:
             self._start(name)
+        freezer = self.scenes.freezer
+        if freezer and self.settings.get("freeze") and not freezer.problem() and not self.scenes.problem():
+            freezer.start()                       # warm up in the background so the first freeze is instant
 
     def stop(self) -> None:
         self.running = False
         for name in list(self._threads):
             self._stop(name)
+        if self.scenes.freezer:
+            self.scenes.freezer.stop()
+
+    def set_scene_settings(self, hotkey_combo: str | None = None, freeze: bool | None = None, monitor: int | None = None) -> None:
+        if hotkey_combo is not None:
+            try:
+                hotkey.parse(hotkey_combo)
+            except ValueError as e:
+                raise GameError("bad_hotkey", str(e))
+            if hotkey_combo.strip().lower() == self.settings["hotkey"]:
+                raise GameError("bad_hotkey", "That's already the Visual novel capture hotkey. Pick a different one.")
+        with self._lock:
+            if hotkey_combo is not None:
+                self.settings["scene_hotkey"] = hotkey_combo.strip().lower()
+            if freeze is not None:
+                self.settings["freeze"] = bool(freeze)
+            if monitor is not None:
+                self.settings["scene_monitor"] = max(0, int(monitor))
+            store.save(self.settings, self._settings_path)
+        if hotkey_combo is not None:
+            self.notice = ""
+            self._start("scene")
+        if freeze and self.running and self.scenes.freezer and not self.scenes.freezer.problem():
+            self.scenes.freezer.start()
+        self._publish({"type": "status", "status": self.status()})
 
     def set_sources(self, changes: dict) -> None:
         with self._lock:
@@ -273,6 +310,8 @@ class Hub:
             hotkey.parse(combo)
         except ValueError as e:
             raise GameError("bad_hotkey", str(e))
+        if combo.strip().lower() == self.settings["scene_hotkey"]:
+            raise GameError("bad_hotkey", "That's already the Scene hotkey. Pick a different one.")
         with self._lock:
             self.settings["hotkey"] = combo.strip().lower()
             store.save(self.settings, self._settings_path)
@@ -324,4 +363,8 @@ class Hub:
             "hotkey": self.settings["hotkey"],
             "presets": self.settings["presets"], "active": self.settings["active"],
             "monitors": monitors, "notice": self.notice,
+            "scene": {"problem": self.scenes.problem(), "hotkey": self.settings["scene_hotkey"],
+                      "freeze": bool(self.settings.get("freeze")), "monitor": int(self.settings.get("scene_monitor") or 0),
+                      "freeze_problem": self.scenes.freezer.problem() if self.scenes.freezer else "freeze-frame is off",
+                      "finder": getattr(self.scenes.finder, "name", "finder")},
         }

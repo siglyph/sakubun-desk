@@ -6,13 +6,19 @@ import ReadView from './views/ReadView.jsx';
 import GameView from './views/GameView.jsx';
 import DictionaryPane from './views/DictionaryPane.jsx';
 import GrammarPane from './views/GrammarPane.jsx';
+import FreezeView from './views/FreezeView.jsx';
 
 const VIEWS = [['write', '書く', 'Write'], ['read', '読む', 'Read'], ['play', '遊ぶ', 'Play']];
 const DRAWER_TABS = [['dict', '辞書', 'Dictionary'], ['grammar', '文法', 'Grammar'], ['display', '表示', 'Display']];
 
 const viewFromHash = () => { const name = window.location.hash.slice(1); return VIEWS.some(v => v[0] === name) ? name : null; };
 
-export default function App() {
+/** The freeze-frame window on the gaming PC opens the app at #freeze-<scene>; everything else is the normal app. */
+export default function Root() {
+  return window.location.hash.startsWith('#freeze') ? <SettingsProvider><FreezeView /></SettingsProvider> : <App />;
+}
+
+function App() {
   const [view, setView] = useState(() => viewFromHash() || store.get('main', 'write'));
   const [drawer, setDrawer] = useState(null);        // null (closed) | 'dict' | 'grammar' | 'display'
   const [drawerTab, setDrawerTab] = useState('dict'); // the last tab shown, kept so the drawer can animate shut

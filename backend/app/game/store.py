@@ -1,4 +1,4 @@
-"""Game mode settings kept between runs: capture regions (one preset per game), hotkey, sources."""
+"""Play mode settings kept between runs: capture regions (one preset per game), hotkeys, sources, scene options."""
 from __future__ import annotations
 
 import json
@@ -13,7 +13,8 @@ _lock = threading.Lock()
 
 def _default() -> dict:
     return {"presets": {}, "active": "", "hotkey": config.GAME_HOTKEY,
-            "sources": {"clipboard": False, "hotkey": True, "watch": False}}
+            "scene_hotkey": config.SCENE_HOTKEY, "freeze": True, "scene_monitor": 0,
+            "sources": {"clipboard": False, "hotkey": True, "watch": False, "scene": True}}
 
 
 def load(path: Path = PATH) -> dict:
@@ -26,6 +27,9 @@ def load(path: Path = PATH) -> dict:
         state["presets"] = {str(k): v for k, v in (saved.get("presets") or {}).items() if isinstance(v, dict)}
         state["active"] = saved.get("active", "") if saved.get("active") in state["presets"] else ""
         state["hotkey"] = saved.get("hotkey") or state["hotkey"]
+        state["scene_hotkey"] = saved.get("scene_hotkey") or state["scene_hotkey"]
+        state["freeze"] = bool(saved.get("freeze", state["freeze"]))
+        state["scene_monitor"] = int(saved.get("scene_monitor") or 0)
         state["sources"].update({k: bool(v) for k, v in (saved.get("sources") or {}).items() if k in state["sources"]})
     return state
 

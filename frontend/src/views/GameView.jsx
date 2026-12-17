@@ -1,10 +1,14 @@
 import { useEffect, useState } from 'react';
-import { api } from '../api.js';
+import { api, store } from '../api.js';
 import { Busy } from '../components/Japanese.jsx';
 import RegionPicker from '../components/RegionPicker.jsx';
+import { applySceneEvent } from '../components/SceneView.jsx';
+import ScenePanel from './ScenePanel.jsx';
 import { EnglishModeControl, Sentence, useEnglishMode, useExplain } from '../components/Sentence.jsx';
 
 const SOURCES = [['clipboard', 'Clipboard'], ['hotkey', 'Hotkey'], ['watch', 'Auto-watch']];
+// Visual novel: text that stays in one dialogue box. Scene: text anywhere on the screen.
+const MODES = [['novel', 'Visual novel'], ['scene', 'Scene']];
 const SOURCE_LABEL = { clipboard: 'clipboard', hotkey: 'hotkey', watch: 'auto-watch', button: 'capture' };
 const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
@@ -61,6 +65,8 @@ function SetupNote({ status }) {
 export default function GameView({ onLookup, onOpenGrammar }) {
   const [status, setStatus] = useState(null);
   const [lines, setLines] = useState([]);            // newest first
+  const [scenes, setScenes] = useState([]);          // newest first
+  const [mode, setMode] = useState(() => store.get('playmode', 'novel'));
   const [live, setLive] = useState(false);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -71,12 +77,16 @@ export default function GameView({ onLookup, onOpenGrammar }) {
   const { ai, explain, stop } = useExplain(() => lines.slice(0, 4).reverse().map(l => l.text).join(''));
 
   useEffect(() => { api.get('/api/game/status').then(setStatus).catch(e => setMessage(e.message)); }, []);
+  useEffect(() => { store.set('playmode', mode); }, [mode]);
 
   // The live feed: every open copy of the app (second monitor, phone) gets each line as it is captured.
   const enabled = !!status?.enabled;
   useEffect(() => {
     if (!enabled) return;
-    const load = () => api.get('/api/game/lines').then(r => setLines([...r.lines].reverse())).catch(() => {});
+    const load = () => {
+      api.get('/api/game/lines').then(r => setLines([...r.lines].reverse())).catch(() => {});
+      api.get('/api/game/scenes').then(r => setScenes(r.scenes)).catch(() => {});
+    };
     const feed = new EventSource('/api/game/stream');
     feed.onopen = () => { setLive(true); load(); };   // also catches up after a dropped connection
     feed.onerror = () => setLive(false);              // the browser retries by itself
@@ -87,6 +97,7 @@ export default function GameView({ onLookup, onOpenGrammar }) {
       else if (ev.type === 'delete') setLines(ls => ls.filter(l => l.id !== ev.id));
       else if (ev.type === 'clear') setLines([]);
       else if (ev.type === 'status') setStatus(ev.status);
+      else if (ev.type.startsWith('scene')) setScenes(ss => applySceneEvent(ss, ev));
     };
     return () => feed.close();
   }, [enabled]);
@@ -113,8 +124,23 @@ export default function GameView({ onLookup, onOpenGrammar }) {
   const hasRegion = !!status.presets[status.active];
   const note = message || status.notice || (status.ocr.state === 'loading' ? 'Loading the text reader. The first capture takes a while.' : '');
 
+  const modeBar = (
+    <div className="seg modes" role="group" aria-label="Kind of game">
+      {MODES.map(([id, label]) => <button key={id} aria-pressed={mode === id} onClick={() => setMode(id)}>{label}</button>)}
+    </div>
+  );
+  if (mode === 'scene') {
+    return (
+      <section className="view" aria-label="Play">
+        {modeBar}
+        <ScenePanel status={status} onStatus={setStatus} scenes={scenes} live={live} onLookup={onLookup} onOpenGrammar={onOpenGrammar} />
+      </section>
+    );
+  }
+
   return (
     <section className="view" aria-label="Play">
+      {modeBar}
       <div className="readbar">
         <div className="seg" role="group" aria-label="Where lines come from">
           {SOURCES.map(([name, label]) => {

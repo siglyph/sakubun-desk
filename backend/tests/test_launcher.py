@@ -320,3 +320,64 @@ def test_every_port_busy_is_explained(home, monkeypatch):
     monkeypatch.setattr(launcher, "app_running", lambda host, port: False)
     with pytest.raises(launcher.Stop, match="all in use"):
         launcher.pick_port("127.0.0.1", 8000)
+
+
+def fake_gpu(monkeypatch, smi: str | None, builds: dict):
+    """A PC with (or without) an NVIDIA card. builds maps a CUDA folder to the torch info pip leaves behind."""
+    monkeypatch.setattr(launcher.shutil, "which", lambda name: "nvidia-smi" if name == "nvidia-smi" and smi else None)
+    state = {"torch": {"version": "2.16.0", "cuda": None, "gpu": False}}
+    installs = []
+
+    def run(cmd, **kw):
+        class R:
+            returncode, stdout = 0, ""
+        if cmd[0] == "nvidia-smi":
+            R.stdout = smi
+        elif "pip" in cmd:
+            tag = cmd[cmd.index("--index-url") + 1].rstrip("/").rsplit("/", 1)[-1]
+            if "index" in cmd:                      # pip index versions torch: what the folder has
+                R.returncode, R.stdout = (0, f"torch (2.14.1+{tag})\nAvailable versions: ...") if tag != "cu129" else (1, "")
+            else:
+                installs.append((tag, next(a for a in cmd if a.startswith("torch=="))))
+                state["torch"] = builds.get(tag, state["torch"])
+        else:
+            R.stdout = json.dumps(state["torch"])
+        return R
+    monkeypatch.setattr(launcher.subprocess, "run", run)
+    return installs
+
+
+SMI = "| NVIDIA-SMI 581.42   Driver Version: 581.42   CUDA Version: 13.0 |"
+
+
+def test_gpu_build_is_offered_and_tries_builds_the_driver_can_run(home, monkeypatch):
+    installs = fake_gpu(monkeypatch, SMI, {"cu128": {"version": "2.16.0+cu128", "cuda": "12.8", "gpu": True}})
+    answers(monkeypatch, "")
+    state = {}
+    launcher.setup_gpu(state, force=False)
+    # Folders newer than the driver's CUDA 13.0 are skipped; cu130's build doesn't work here, cu129 has none for
+    # this Python, and cu128's works.
+    assert installs == [("cu130", "torch==2.14.1+cu130"), ("cu128", "torch==2.14.1+cu128")]
+    assert state["answers"]["gpu_torch"] is True
+    launcher.setup_gpu(state, force=False)          # now on the card: nothing more to do
+    assert len(installs) == 2
+
+
+def test_gpu_build_declined_or_not_needed(home, monkeypatch):
+    installs = fake_gpu(monkeypatch, SMI, {})
+    answers(monkeypatch, "n")
+    state = {}
+    launcher.setup_gpu(state, force=False)
+    launcher.setup_gpu(state, force=False)          # declined: not asked again
+    assert installs == [] and state["answers"]["gpu_torch"] is False
+    fake_gpu(monkeypatch, None, {})                 # no NVIDIA card: no question at all
+    launcher.setup_gpu({}, force=True)
+    assert launcher.cuda_builds((12, 6)) == ["cu126", "cu124"]
+
+
+def test_gpu_build_already_installed_but_unusable_is_explained(home, monkeypatch, capsys):
+    installs = fake_gpu(monkeypatch, SMI, {})
+    monkeypatch.setattr(launcher, "torch_info", lambda: {"version": "2.16.0+cu130", "cuda": "13.0", "gpu": False})
+    state = {}
+    launcher.setup_gpu(state, force=True)
+    assert installs == [] and "driver" in capsys.readouterr().out

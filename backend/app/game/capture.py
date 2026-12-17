@@ -17,7 +17,8 @@ class ScreenSource:
     def monitors(self) -> list[dict]:
         import mss
         with mss.mss() as sct:           # monitors[0] is all screens joined; real ones start at 1
-            return [{"id": i, "width": m["width"], "height": m["height"]} for i, m in enumerate(sct.monitors) if i > 0]
+            return [{"id": i, "width": m["width"], "height": m["height"], "left": m["left"], "top": m["top"]}
+                    for i, m in enumerate(sct.monitors) if i > 0]
 
     def grab(self, monitor: int):
         import mss
