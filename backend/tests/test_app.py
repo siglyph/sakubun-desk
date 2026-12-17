@@ -74,6 +74,20 @@ def test_read_spots_patterns(client):
     assert any("ようにする" in g["pattern"] for g in s["detected"])
 
 
+def test_shutdown_only_from_this_computer_and_status_has_version(client):
+    from app import version
+    assert client.post("/api/shutdown").status_code == 403           # the test client isn't 127.0.0.1
+    assert client.get("/api/status").json()["version"] == version.VERSION
+
+
+def test_unexpected_errors_are_explained(monkeypatch):
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(grammar, "search", lambda *a, **k: 1 / 0)
+    with TestClient(app, raise_server_exceptions=False) as c:
+        r = c.get("/api/grammar", params={"q": "x"})
+    assert r.status_code == 500 and r.json()["code"] == "server_error" and "ZeroDivisionError" in r.json()["message"]
+
+
 def test_ai_routes_when_the_ai_is_unavailable(client, monkeypatch):
     monkeypatch.setattr("app.config.AI_PROVIDER", "claude-cli")
     monkeypatch.setattr("app.config.CLAUDE_PATH", "/nowhere/claude")

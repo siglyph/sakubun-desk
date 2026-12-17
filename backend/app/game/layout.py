@@ -148,7 +148,7 @@ def _cut_points(cols: np.ndarray, x0: int, x1: int, h: int) -> list[int]:
             cuts.append(min(near, key=lambda g: abs(g - ideal)))
         else:                                              # no clean gap (outlined or touching glyphs): thinnest column
             lo, hi = max(x0, ideal - h // 2), min(x1, ideal + h // 2)
-            cuts.append(lo + int(np.argmin(cols[lo:hi])))
+            cuts.append(lo + int(np.argmin(cols[lo:hi])) if hi > lo else ideal)
     return cuts
 
 
@@ -195,7 +195,7 @@ def _row_boxes(image: Image.Image) -> tuple[list[tuple[int, int, int, int]], tup
         white, dark = lo[ya:yb, x0:x1] > 185, hi[ya:yb, x0:x1] < 80
         fill = white if dark.sum() >= white.sum() else dark
         filled_rows = np.flatnonzero(fill.sum(axis=1) >= max(2, 0.004 * (x1 - x0)))
-        if filled_rows.size:
+        if filled_rows.size and filled_rows[-1] + 1 - filled_rows[0] >= 0.6 * (y1 - y0):
             y0, y1 = ya + int(filled_rows[0]), ya + int(filled_rows[-1]) + 1
         h = y1 - y0
         glyphs = np.zeros(width, dtype=np.int64)

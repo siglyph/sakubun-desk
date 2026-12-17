@@ -170,6 +170,12 @@ def test_text_is_found_among_bright_artwork():
     assert pink.mean() < 0.01                                        # the windows and hair were left out
 
 
+def test_cutting_a_very_thin_line_does_not_crash():
+    import numpy as np
+    from app.game import layout
+    assert len(layout._cut_points(np.zeros(400, dtype=int), 0, 400, 1)) > 0
+
+
 def test_picture_without_text_is_left_alone():
     from app.game import layout
     blank = Image.new("RGB", (800, 200), (30, 60, 40))

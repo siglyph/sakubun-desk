@@ -177,7 +177,7 @@ class Hub:
         try:
             from . import layout
             seen = layout.prepare(image)
-        except ImportError:                      # numpy arrives with the OCR packages
+        except Exception:                        # numpy missing, or a picture the text finder can't handle
             seen = image
         with self._busy:
             try:

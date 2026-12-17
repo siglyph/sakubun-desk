@@ -10,7 +10,12 @@ async function request(path, options) {
   if (!res.ok) {
     let body = {};
     try { body = await res.json(); } catch { /* not JSON */ }
-    throw { code: body.code || 'http_' + res.status, message: body.message || 'The server returned an error. Try again.' };
+    const stale = res.status === 404 || res.status === 405;
+    const message = body.message
+      || (stale ? 'The server doesn’t know this request, so it is probably still running an older version. Close the Sakubun Desk window and start Sakubun Desk again.' : '')
+      || (typeof body.detail === 'string' ? body.detail : '')
+      || `The server returned an error (${res.status}). Try again.`;
+    throw { code: body.code || 'http_' + res.status, message };
   }
   return res.json();
 }

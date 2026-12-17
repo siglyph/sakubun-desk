@@ -374,12 +374,48 @@ _LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 PORT_TRIES = 20          # if the chosen port is busy, the next ones are tried
 
 
-def app_running(host: str, port: int) -> bool:
+def code_version(root: Path = ROOT) -> str:
+    """Fingerprint of the app's code on disk. Same as backend/app/version.py, which the running server reports."""
+    app = root / "backend" / "app"
+    files = sorted(p for p in app.rglob("*.py") if "__pycache__" not in p.parts)
+    page = root / "frontend" / "dist" / "index.html"
+    if page.exists():
+        files.append(page)
+    h = hashlib.sha256()
+    for p in files:
+        h.update(p.relative_to(root).as_posix().encode() + b"\0")
+        h.update(p.read_bytes().replace(b"\r\n", b"\n") + b"\0")
+    return h.hexdigest()[:12]
+
+
+def app_status(host: str, port: int) -> dict | None:
+    """The status a running Sakubun Desk reports, or None if there's no Sakubun Desk on that port."""
     try:
         with _LOCAL.open(f"http://{host}:{port}/api/status", timeout=3) as r:
-            return "dictionary" in json.loads(r.read().decode("utf-8"))
+            status = json.loads(r.read().decode("utf-8"))
+            return status if isinstance(status, dict) and "dictionary" in status else None
     except (OSError, ValueError):
-        return False
+        return None
+
+
+def app_running(host: str, port: int) -> bool:
+    return app_status(host, port) is not None
+
+
+def stop_old_server(host: str, port: int) -> bool:
+    """Ask an outdated Sakubun Desk to stop, and wait for the port to come free."""
+    try:
+        request = urllib.request.Request(f"http://{host}:{port}/api/shutdown", data=b"", method="POST")
+        with _LOCAL.open(request, timeout=5):
+            pass
+    except (OSError, ValueError):
+        return False                     # versions before this one can't be asked to stop
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        if not port_taken(host, port):
+            return True
+        time.sleep(0.5)
+    return False
 
 
 def port_taken(host: str, port: int) -> bool:
@@ -425,9 +461,16 @@ def start_server(claude_dir: str | None) -> int:
     port, running = pick_port(host, wanted)
     url = f"http://{'localhost' if host == '127.0.0.1' else host}:{port}/"
     if running:
-        say(f"Sakubun Desk is already running. Opening {url}")
-        webbrowser.open(url)
-        return 0
+        status = app_status(host, port) or {}
+        if status.get("version") == code_version():
+            say(f"Sakubun Desk is already running. Opening {url}")
+            webbrowser.open(url)
+            return 0
+        # It was started before an update replaced the files: the page would be new and the server old.
+        say("An older version of Sakubun Desk is still running. Restarting it with the new version...")
+        if not stop_old_server(host, port):
+            raise Stop("An older version of Sakubun Desk is still running in another window. Close that window, "
+                       "then start Sakubun Desk again.")
     if port != wanted:
         owner = port_owner(wanted)
         say()

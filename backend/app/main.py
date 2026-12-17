@@ -4,12 +4,12 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, analyzer, config, dictionary, grammar, llm, reading
+from . import ai, analyzer, config, dictionary, grammar, llm, reading, version
 from .game import GameError
 from .game import routes as game
 
@@ -33,6 +33,29 @@ app = FastAPI(title="Sakubun Desk", lifespan=lifespan)
 @app.exception_handler(GameError)
 async def known_error(_, exc):
     return JSONResponse(status_code=exc.status, content={"code": exc.code, "message": exc.message})
+
+
+@app.exception_handler(Exception)
+async def unexpected_error(_, exc):
+    """A bug rather than a known problem: say what happened instead of a bare "Internal Server Error".
+    The full traceback still goes to the server window."""
+    return JSONResponse(status_code=500, content={"code": "server_error", "message":
+                        f"Something went wrong on the server ({type(exc).__name__}: {exc}). "
+                        "The details are in the Sakubun Desk window."})
+
+
+SERVER = None   # the running uvicorn server, set by __main__ when started normally
+
+
+@app.post("/api/shutdown")
+def shutdown(request: Request):
+    """Stop the server. Only for the launcher on this same computer (after an update)."""
+    if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+        raise HTTPException(403, "Only allowed from this computer")
+    if SERVER is None:
+        raise HTTPException(409, "This server wasn't started by the launcher")
+    SERVER.should_exit = True
+    return {"ok": True}
 
 
 app.include_router(game.router)
@@ -61,7 +84,7 @@ class QuestionIn(BaseModel):
 def status():
     return {"ai": llm.status(),
             "dictionary": {"entries": dictionary.count()}, "grammar": {"entries": len(grammar.ENTRIES)},
-            "game": {"enabled": config.GAME_ENABLED}}
+            "game": {"enabled": config.GAME_ENABLED}, "version": version.VERSION}
 
 
 # ---- readings ----

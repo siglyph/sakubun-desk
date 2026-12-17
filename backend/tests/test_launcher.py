@@ -186,7 +186,7 @@ def test_update_follows_the_downloaded_branch(home, monkeypatch, tmp_path):
 def test_running_app_is_detected_and_reused(home, monkeypatch):
     class Status(BaseHTTPRequestHandler):
         def do_GET(self):
-            body = json.dumps({"dictionary": {"entries": 1}}).encode()
+            body = json.dumps({"dictionary": {"entries": 1}, "version": launcher.code_version()}).encode()
             self.send_response(200)
             self.end_headers()
             self.wfile.write(body)
@@ -205,6 +205,78 @@ def test_running_app_is_detected_and_reused(home, monkeypatch):
     try:
         assert launcher.app_running("127.0.0.1", port)
         assert launcher.start_server(None) == 0 and opened == [f"http://localhost:{port}/"]
+    finally:
+        server.shutdown()
+
+
+def test_launcher_and_server_fingerprints_agree():
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from app import version
+    assert launcher.code_version() == version.compute() == version.VERSION
+
+
+def fake_status_server(version, can_stop):
+    """A stand-in for a running Sakubun Desk of the given version."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"dictionary": {"entries": 1}, "version": version}).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):
+            if not can_stop:                                   # older versions had no way to stop
+                self.send_response(405)
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}')
+            threading.Thread(target=lambda: (server.shutdown(), server.server_close()), daemon=True).start()
+
+        def log_message(self, *a):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+def test_outdated_running_server_is_restarted(home, monkeypatch):
+    server = fake_status_server("old-build", can_stop=True)
+    port = server.server_address[1]
+    monkeypatch.setenv("SAKUBUN_PORT", str(port))
+    started = {}
+
+    class FakeServer:
+        def poll(self):
+            return None
+
+        def wait(self, timeout=None):
+            return 0
+
+        def terminate(self):
+            pass
+
+    def fake_popen(cmd, cwd, env):
+        started["port"] = int(env["SAKUBUN_PORT"])
+        return FakeServer()
+    monkeypatch.setattr(launcher.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(launcher.webbrowser, "open", lambda url: None)
+    real_status = launcher.app_status
+    monkeypatch.setattr(launcher, "app_status", lambda h, p: real_status(h, p) if "port" not in started
+                        else {"dictionary": {}, "version": launcher.code_version()})
+    assert launcher.start_server(None) == 0
+    assert started["port"] == port                                 # the new version took over the same port
+
+
+def test_outdated_server_that_cannot_stop_is_explained(home, monkeypatch):
+    server = fake_status_server("old-build", can_stop=False)
+    monkeypatch.setenv("SAKUBUN_PORT", str(server.server_address[1]))
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: pytest.fail("must not start a second server"))
+    try:
+        with pytest.raises(launcher.Stop, match="Close that window"):
+            launcher.start_server(None)
     finally:
         server.shutdown()
 
