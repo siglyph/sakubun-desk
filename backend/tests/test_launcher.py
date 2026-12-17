@@ -141,11 +141,33 @@ def test_update_from_zip_keeps_the_users_files(home, tmp_path):
         z.writestr("sakubun-desk-main/.env", "SHOULD_NOT_REPLACE=1\n")
         z.writestr("sakubun-desk-main/backend/data/dict.sqlite", "should not replace")
         z.writestr("sakubun-desk-main/frontend/dist/index.html", "<html>")
+        z.writestr("sakubun-desk-main/backend/app/main.py", "app")
+        z.writestr("sakubun-desk-main/scripts/launcher.py", "launcher")
     changed = launcher.update_from_zip(archive.as_uri(), root=home)
-    assert changed == 3                                          # new.py, index.html added; removed.py deleted
+    assert changed == 5                                          # 4 files added, removed.py deleted
     assert (home / "backend" / "app" / "new.py").read_text() == "new" and not (home / "backend" / "app" / "removed.py").exists()
     assert (home / ".env").read_text() == "SAKUBUN_GAME=1\n" and (home / "backend" / "data" / "dict.sqlite").read_bytes() == b"built dictionary"
     assert launcher.update_from_zip(archive.as_uri(), root=home) == 0     # second run: already up to date
+
+
+def test_download_without_the_app_changes_nothing(home, tmp_path):
+    (home / "scripts").mkdir()
+    (home / "scripts" / "launcher.py").write_text("current")
+    archive = tmp_path / "other.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("sakubun-desk-main/README.md", "an older version without the launcher")
+    with pytest.raises(OSError, match="nothing was changed"):
+        launcher.update_from_zip(archive.as_uri(), root=home)
+    assert (home / "scripts" / "launcher.py").read_text() == "current" and not (home / "README.md").exists()
+
+
+def test_update_follows_the_downloaded_branch(home, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "ROOT", tmp_path / "sakubun-desk-cli-ai")
+    assert launcher.update_branch() == "cli-ai"
+    monkeypatch.setattr(launcher, "ROOT", tmp_path / "sakubun-desk")          # a Git clone or renamed folder
+    assert launcher.update_branch() == "main"
+    monkeypatch.setenv("SAKUBUN_UPDATE_BRANCH", "game-mode")
+    assert launcher.update_branch() == "game-mode"
 
 
 def test_running_app_is_detected_and_reused(home, monkeypatch):
@@ -162,6 +184,8 @@ def test_running_app_is_detected_and_reused(home, monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     monkeypatch.setenv("SAKUBUN_PORT", str(port))
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")                  # a system proxy must not hide the app
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
     opened = []
     monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
     monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: pytest.fail("should not start a second server"))
@@ -172,11 +196,42 @@ def test_running_app_is_detected_and_reused(home, monkeypatch):
         server.shutdown()
 
 
-def test_busy_port_is_explained(home, monkeypatch):
+def test_busy_port_moves_to_the_next_free_one(home, monkeypatch):
     import socket
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        s.listen()
-        monkeypatch.setenv("SAKUBUN_PORT", str(s.getsockname()[1]))
-        with pytest.raises(launcher.Stop, match="already using port"):
-            launcher.start_server(None)
+    with socket.socket() as busy:
+        busy.bind(("127.0.0.1", 0))
+        busy.listen()
+        wanted = busy.getsockname()[1]
+        monkeypatch.setenv("SAKUBUN_PORT", str(wanted))
+        port, running = launcher.pick_port("127.0.0.1", wanted)
+        assert port != wanted and not running and not launcher.port_taken("127.0.0.1", port)
+
+        started = {}
+
+        class FakeServer:
+            def poll(self):
+                return None
+
+            def wait(self, timeout=None):
+                return 0
+
+            def terminate(self):
+                pass
+
+        def fake_popen(cmd, cwd, env):
+            started["port"] = int(env["SAKUBUN_PORT"])
+            return FakeServer()
+        monkeypatch.setattr(launcher.subprocess, "Popen", fake_popen)
+        monkeypatch.setattr(launcher, "app_running", lambda host, p: p == started.get("port"))
+        monkeypatch.setattr(launcher, "port_owner", lambda p: "SomeOtherApp")
+        opened = []
+        monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
+        assert launcher.start_server(None) == 0
+        assert started["port"] == port and opened == [f"http://localhost:{port}/"]
+
+
+def test_every_port_busy_is_explained(home, monkeypatch):
+    monkeypatch.setattr(launcher, "port_taken", lambda host, port: True)
+    monkeypatch.setattr(launcher, "app_running", lambda host, port: False)
+    with pytest.raises(launcher.Stop, match="all in use"):
+        launcher.pick_port("127.0.0.1", 8000)

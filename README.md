@@ -162,7 +162,8 @@ All read from `.env` (see `.env.example`).
 | `ANTHROPIC_API_KEY` | none | Only for `SAKUBUN_AI=anthropic-api` |
 | `ANTHROPIC_WORKSPACE_ID` | none | Only for `anthropic-api`, when the key is not tied to one workspace |
 | `SAKUBUN_HOST` | `127.0.0.1` | Address the server listens on |
-| `SAKUBUN_PORT` | `8000` | Port |
+| `SAKUBUN_PORT` | `8000` | Port. If another program is using it, the launcher picks the next free one and says so |
+| `SAKUBUN_UPDATE_BRANCH` | the downloaded one | Which version "Update Sakubun Desk" downloads when the folder isn't a Git clone (normally `main`) |
 | `SAKUBUN_GAME` | off | Set to `1` to enable Play mode |
 | `SAKUBUN_GAME_HOTKEY` | `ctrl+shift+j` | Starting capture hotkey (the one saved in capture setup takes over) |
 

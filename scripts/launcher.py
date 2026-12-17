@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import webbrowser
 import zipfile
@@ -38,7 +39,6 @@ MAC = sys.platform == "darwin"
 
 REPO = "siglyph/sakubun-desk"
 BRANCH = "main"
-ZIP_URL = f"https://github.com/{REPO}/archive/refs/heads/{BRANCH}.zip"
 # Never overwritten or removed by an update: the user's settings, installed packages and data.
 KEEP = (".env", ".launcher.json", ".git", "backend/.venv", "backend/data/dict.sqlite", "backend/data/dict.tmp",
         "backend/data/game.json")
@@ -359,9 +359,15 @@ def address() -> tuple[str, int]:
     return ("127.0.0.1" if host in ("0.0.0.0", "::", "localhost") else host), port
 
 
+# Requests to the app on this computer must not go through a proxy configured in the system
+# settings (some VPN and security apps set one); a proxy would hide a running app.
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+PORT_TRIES = 20          # if the chosen port is busy, the next ones are tried
+
+
 def app_running(host: str, port: int) -> bool:
     try:
-        with urllib.request.urlopen(f"http://{host}:{port}/api/status", timeout=2) as r:
+        with _LOCAL.open(f"http://{host}:{port}/api/status", timeout=3) as r:
             return "dictionary" in json.loads(r.read().decode("utf-8"))
     except (OSError, ValueError):
         return False
@@ -373,18 +379,56 @@ def port_taken(host: str, port: int) -> bool:
         return s.connect_ex((host, port)) == 0
 
 
+def port_owner(port: int) -> str:
+    """The name of the program listening on a port, when the system will say; else an empty string."""
+    try:
+        if WINDOWS:
+            script = (f"$c = Get-NetTCPConnection -LocalPort {port} -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1;"
+                      " if ($c) { (Get-Process -Id $c.OwningProcess).ProcessName }")
+            cmd = ["powershell", "-NoProfile", "-Command", script]
+        elif shutil.which("lsof"):
+            cmd = ["lsof", "-nP", f"-iTCP:{port}", "-sTCP:LISTEN", "-Fc"]
+        else:
+            return ""
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    names = [line[1:] if line.startswith("c") else line for line in out.splitlines() if line.strip() and not line.startswith("p")]
+    return names[0].strip() if names else ""
+
+
+def pick_port(host: str, wanted: int) -> tuple[int, bool]:
+    """(port, already running): a Sakubun Desk that is already running, else the first free port from `wanted` on."""
+    free = None
+    for port in range(wanted, wanted + PORT_TRIES):
+        if not port_taken(host, port):
+            free = port if free is None else free
+            continue
+        if app_running(host, port):
+            return port, True
+    if free is None:
+        raise Stop(f"Ports {wanted} to {wanted + PORT_TRIES - 1} are all in use. Set a different SAKUBUN_PORT in the .env file.")
+    return free, False
+
+
 def start_server(claude_dir: str | None) -> int:
-    host, port = address()
+    host, wanted = address()
+    port, running = pick_port(host, wanted)
     url = f"http://{'localhost' if host == '127.0.0.1' else host}:{port}/"
-    if app_running(host, port):
+    if running:
         say(f"Sakubun Desk is already running. Opening {url}")
         webbrowser.open(url)
         return 0
-    if port_taken(host, port):
-        raise Stop(f"Another program is already using port {port}. Close it, or set a different SAKUBUN_PORT in the .env file.")
+    if port != wanted:
+        owner = port_owner(wanted)
+        say()
+        say(f"Port {wanted} is being used by {('another program (' + owner + ')') if owner else 'another program'}, "
+            f"so Sakubun Desk will use port {port} this time.")
+        say("If you open the app from another device, use the address shown below. To keep one fixed port,")
+        say("set SAKUBUN_PORT in the .env file to a free one.")
     step("Starting Sakubun Desk")
     say("The first start takes a little longer while the dictionary is prepared.")
-    env = dict(os.environ, PYTHONUTF8="1")
+    env = dict(os.environ, PYTHONUTF8="1", SAKUBUN_PORT=str(port))
     if claude_dir:
         env["PATH"] = claude_dir + os.pathsep + env.get("PATH", "")
     server = subprocess.Popen([str(venv_python()), "-m", "app"], cwd=BACKEND, env=env)
@@ -418,7 +462,24 @@ def _kept(rel: str) -> bool:
     return any(rel == k or rel.startswith(k + "/") for k in KEEP)
 
 
-def update_from_zip(url: str = ZIP_URL, root: Path = ROOT) -> int:
+def zip_url(branch: str) -> str:
+    return f"https://github.com/{REPO}/archive/refs/heads/{branch}.zip"
+
+
+def update_branch() -> str:
+    """Which version to download: SAKUBUN_UPDATE_BRANCH if set, else the branch this copy was downloaded
+    from (GitHub names the unzipped folder "sakubun-desk-<branch>"), else main."""
+    configured = setting("SAKUBUN_UPDATE_BRANCH")
+    if configured:
+        return configured
+    name = ROOT.name
+    prefix = REPO.split("/")[1] + "-"
+    if name.startswith(prefix) and len(name) > len(prefix) and " " not in name:
+        return name[len(prefix):]
+    return BRANCH
+
+
+def update_from_zip(url: str, root: Path = ROOT) -> int:
     """Download the project as a ZIP and bring this copy in line with it. Returns how many files changed."""
     with tempfile.TemporaryDirectory() as tmp:
         archive = Path(tmp) / "update.zip"
@@ -432,6 +493,8 @@ def update_from_zip(url: str = ZIP_URL, root: Path = ROOT) -> int:
         new_root = tops[0] if len(tops) == 1 and tops[0].is_dir() else Path(tmp) / "new"
         incoming = {p.relative_to(new_root).as_posix(): p for p in new_root.rglob("*") if p.is_file()}
         incoming = {rel: p for rel, p in incoming.items() if not _kept(rel)}
+        if "scripts/launcher.py" not in incoming or "backend/app/main.py" not in incoming:
+            raise OSError("the download doesn't contain this version of Sakubun Desk, so nothing was changed")
         changed = 0
         for rel, src in incoming.items():
             dest = root / rel
@@ -461,10 +524,17 @@ def update() -> None:
         if subprocess.run(["git", "-C", str(ROOT), "pull", "--ff-only"]).returncode != 0:
             raise Stop("Git couldn't update this copy (see the messages above). Files may have been changed by hand.")
         return
+    branch = update_branch()
     try:
-        changed = update_from_zip()
+        try:
+            changed = update_from_zip(zip_url(branch))
+        except urllib.error.HTTPError as e:
+            if e.code != 404 or branch == BRANCH:
+                raise
+            say(f"The '{branch}' version no longer exists on GitHub; getting the main version instead.")
+            changed = update_from_zip(zip_url(BRANCH))
     except OSError as e:
-        raise Stop(f"Couldn't download the update ({e}). Check the internet connection and try again.")
+        raise Stop(f"Couldn't update ({e}). Check the internet connection and try again.")
     say(f"Updated {changed} file(s)." if changed else "Already up to date.")
 
 
