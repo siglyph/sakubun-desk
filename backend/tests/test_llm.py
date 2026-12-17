@@ -33,6 +33,8 @@ def fake_claude(tmp_path, monkeypatch):
             print(json.dumps({{**base, "result": "Here you go:\\n```json\\n{{\\"en\\": \\"From text.\\"}}\\n```"}}))
         elif mode == "login":
             print(json.dumps({{**base, "is_error": True, "result": "Not logged in · Please run /login"}}))
+        elif mode == "expired":
+            print(json.dumps({{**base, "is_error": True, "result": "Failed to authenticate: OAuth session expired and could not be refreshed"}}))
         elif mode == "limit":
             print(json.dumps({{**base, "is_error": True, "result": "Claude usage limit reached. Your limit will reset at 5pm."}}))
         elif mode == "crash":
@@ -45,6 +47,7 @@ def fake_claude(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "CLAUDE_PATH", str(script))
     monkeypatch.setattr(config, "MODEL", "")
     monkeypatch.setattr(config, "EFFORT", "medium")
+    monkeypatch.setattr(config, "SIGNIN_FLAG", tmp_path / ".claude-signin-needed")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-should-not-reach-the-cli")
 
     def calls():
@@ -77,12 +80,22 @@ def test_json_in_the_reply_text_is_accepted(fake_claude, monkeypatch):
     assert llm.complete_json("x", SCHEMA) == {"en": "From text."}
 
 
-@pytest.mark.parametrize("mode,code,status", [("login", "auth", 502), ("limit", "rate_limited", 429), ("crash", "cli_failed", 502)])
+@pytest.mark.parametrize("mode,code,status", [("login", "auth", 401), ("expired", "auth", 401), ("limit", "rate_limited", 429), ("crash", "cli_failed", 502)])
 def test_failures_are_explained(fake_claude, monkeypatch, mode, code, status):
     monkeypatch.setenv("FAKE_MODE", mode)
     with pytest.raises(llm.AIError) as e:
         llm.complete_json("x", SCHEMA)
     assert e.value.code == code and e.value.status == status
+
+
+def test_expired_sign_in_is_flagged_for_the_launcher(fake_claude, monkeypatch):
+    monkeypatch.setenv("FAKE_MODE", "expired")
+    with pytest.raises(llm.AIError) as e:
+        llm.complete_json("x", SCHEMA)
+    assert "sign in again" in e.value.message and config.SIGNIN_FLAG.exists()
+    monkeypatch.setenv("FAKE_MODE", "ok")                       # signed in again: the note goes away
+    llm.complete_json("x", SCHEMA)
+    assert not config.SIGNIN_FLAG.exists()
 
 
 def test_slow_answer_times_out(fake_claude, monkeypatch):

@@ -127,12 +127,28 @@ class ClaudeCLI:
             env.pop(key, None)
         return env
 
+    AUTH_SIGNS = ("not logged in", "/login", "log in", "login", "authenticat", "oauth", "session expired", "token expired",
+                  "invalid api key", "unauthorized", "401", "credentials")
+
     @staticmethod
-    def _failure(text: str) -> AIError:
+    def _signin_needed(needed: bool) -> None:
+        """Leave or clear the note that tells the launcher to open the Claude sign-in page next start."""
+        try:
+            if needed:
+                config.SIGNIN_FLAG.touch()
+            elif config.SIGNIN_FLAG.exists():
+                config.SIGNIN_FLAG.unlink()
+        except OSError:
+            pass
+
+    @classmethod
+    def _failure(cls, text: str) -> AIError:
         low = text.lower()
-        if any(s in low for s in ("not logged in", "/login", "please log in", "invalid api key", "authentication")):
-            return AIError("auth", "Claude Code isn’t signed in on this PC. Run `claude` in a terminal, sign in with "
-                           "your Claude account, then try again.")
+        if any(s in low for s in cls.AUTH_SIGNS):
+            cls._signin_needed(True)
+            return AIError("auth", "Claude Code needs you to sign in again (its sign-in has expired or was never finished). "
+                           "Close the Sakubun Desk window and start it again: it will open the Claude sign-in page. "
+                           "Or run `claude auth login` in a terminal.", 401)
         if any(s in low for s in ("usage limit", "rate limit", "limit reached", "limit will reset", "overloaded")):
             return AIError("rate_limited", f"Your Claude plan’s usage limit has been reached or Claude is busy. "
                            f"Try again later. ({text.strip()[:200]})", 429)
@@ -158,6 +174,7 @@ class ClaudeCLI:
             raise self._failure(run.stderr or run.stdout)
         if doc.get("is_error") or doc.get("subtype") != "success":
             raise self._failure(str(doc.get("result") or doc.get("subtype") or run.stderr))
+        self._signin_needed(False)
         if isinstance(doc.get("structured_output"), dict):
             return doc["structured_output"]
         value = _json_from_text(str(doc.get("result", "")))

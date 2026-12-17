@@ -96,6 +96,19 @@ def test_claude_installed_and_signed_in(home, monkeypatch, tmp_path):
     assert state["declined"] == []
 
 
+def test_expired_sign_in_is_offered_on_the_next_start(home, monkeypatch, tmp_path):
+    (home / ".claude-signin-needed").touch()                     # left by the server after a failed request
+    monkeypatch.setattr(launcher, "find_claude", lambda: str(tmp_path / "claude"))
+    monkeypatch.setattr(launcher, "claude_signed_in", lambda path: True)   # `auth status` still says signed in
+    ran = []
+    monkeypatch.setattr(launcher.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or launcher.subprocess.CompletedProcess(cmd, 0))
+    answers(monkeypatch, "")
+    state = {"declined": ["claude_login"]}                       # even after saying no earlier
+    launcher.setup_claude(state, setup_pass=False)
+    assert ran == [[str(tmp_path / "claude"), "auth", "login", "--claudeai"]]
+    assert not (home / ".claude-signin-needed").exists() and state["declined"] == []
+
+
 def test_other_ai_provider_skips_claude(home, monkeypatch):
     monkeypatch.setenv("SAKUBUN_AI", "anthropic-api")
     monkeypatch.setattr(launcher, "find_claude", lambda: pytest.fail("should not look for Claude Code"))

@@ -40,7 +40,8 @@ MAC = sys.platform == "darwin"
 REPO = "siglyph/sakubun-desk"
 BRANCH = "main"
 # Never overwritten or removed by an update: the user's settings, installed packages and data.
-KEEP = (".env", ".launcher.json", ".git", "backend/.venv", "backend/data/dict.sqlite", "backend/data/dict.tmp",
+SIGNIN_FLAG_NAME = ".claude-signin-needed"      # left by the server when Claude Code's sign-in failed
+KEEP = (".env", ".launcher.json", SIGNIN_FLAG_NAME, ".git", "backend/.venv", "backend/data/dict.sqlite", "backend/data/dict.tmp",
         "backend/data/game.json")
 
 CLAUDE_INSTALL = (["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "irm https://claude.ai/install.ps1 | iex"]
@@ -242,17 +243,25 @@ def setup_claude(state: dict, setup_pass: bool) -> str | None:
             return None
         declined.discard("claude_install")
     signed_in = claude_signed_in(path)
+    flag = ROOT / SIGNIN_FLAG_NAME
+    expired = flag.exists()            # `auth status` can still say "signed in" after the sign-in has expired
+    if expired:
+        signed_in = False
+        declined.discard("claude_login")
     if signed_in is False:
         if not setup_pass and "claude_login" in declined:
             say("Note: Claude Code isn't signed in, so checks and explanations are off. Run 'Update Sakubun Desk' to sign in.")
         else:
             step("Signing in to Claude")
+            if expired:
+                say("Claude Code's sign-in has expired, so the AI buttons stopped working.")
             say("A browser window will open. Sign in with your Claude account (the same one as claude.ai).")
             if ask("Sign in now?", True):
-                subprocess.run([path, "auth", "login", "--claudeai"])
-                if claude_signed_in(path):
+                done = subprocess.run([path, "auth", "login", "--claudeai"]).returncode == 0
+                if done and claude_signed_in(path):
                     say("Signed in.")
                     declined.discard("claude_login")
+                    flag.unlink(missing_ok=True)
                 else:
                     say("Not signed in yet. The AI buttons will say so; everything else works.")
             else:

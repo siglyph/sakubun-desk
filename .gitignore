@@ -19,3 +19,4 @@ node_modules/
 # Local settings and secrets
 .env
 .launcher.json
+.claude-signin-needed
