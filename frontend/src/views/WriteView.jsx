@@ -43,7 +43,7 @@ function IssueCard({ issue, gone, onHover, onOpenGrammar }) {
   );
 }
 
-export default function WriteView({ onLookup, onOpenGrammar, aiEnabled }) {
+export default function WriteView({ onLookup, onOpenGrammar, aiProblem }) {
   const [text, setText] = useState(() => store.get('write', ''));
   const [intent, setIntent] = useState(() => store.get('intent', ''));
   // One box, two states: 'edit' is the textarea; 'read' shows the same text with readings and underlines.
@@ -139,7 +139,7 @@ export default function WriteView({ onLookup, onOpenGrammar, aiEnabled }) {
         <button className="btn" onClick={runMeaning} disabled={!text.trim()} title="See how your Japanese reads in English">What does this say?</button>
         <button className="btn primary" onClick={runCheck} disabled={!text.trim()} title="Ctrl/⌘ + Enter">Check</button>
       </div>
-      {!aiEnabled && <div className="muted tiny">Checks and translations need an Anthropic API key on the server (see the README). Furigana, the dictionary and the grammar reference work without one.</div>}
+      {aiProblem && <div className="muted tiny">Checks and translations are off: {aiProblem} Furigana, the dictionary and the grammar reference work without them.</div>}
 
       {check?.status === 'loading' && <div className="panel"><Busy label="Reading your text…" onStop={() => ctl.current.check?.abort()} /></div>}
       {check?.status === 'error' && <div className="panel"><div>{check.message}</div></div>}

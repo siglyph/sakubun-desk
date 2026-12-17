@@ -1,42 +1,15 @@
-"""The three things Claude does: mark writing, say what it means, explain a sentence.
+"""The AI features: mark writing, say what it means, explain a sentence, suggest grammar.
 
-Every call asks for JSON that matches a schema (structured outputs), so the routes can
-return it to the browser without guessing at the shape.
+Every call asks for JSON that matches a schema, so the routes can return it to the browser
+without guessing at the shape. Which AI answers is decided in llm.py.
 """
 from __future__ import annotations
 
-import json
-
-import anthropic
-
-from . import analyzer, config, grammar
+from . import analyzer, grammar, llm
+from .llm import AIError  # noqa: F401  (routes and tests refer to ai.AIError)
 
 LEARNER = ("The learner is upper-intermediate: they finished Genki I and II, are working through Tobira, understand a "
            "lot of spoken Japanese but find it hard to build their own sentences, and read few kanji.")
-
-# Models that accept the server-side refusal fallback; on these a declined request is re-run
-# on a fallback model inside the same call instead of failing.
-FALLBACK_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
-
-_client: anthropic.Anthropic | None = None
-
-
-class AIError(Exception):
-    def __init__(self, code: str, message: str, status: int = 502):
-        super().__init__(message)
-        self.code, self.message, self.status = code, message, status
-
-
-def _get_client() -> anthropic.Anthropic:
-    global _client
-    if not config.ai_configured():
-        raise AIError("ai_disabled", "No Anthropic API key is set, so checks and explanations are off. Add "
-                      "ANTHROPIC_API_KEY to the .env file and restart the server. Readings, the dictionary and "
-                      "the grammar reference work without it.", 503)
-    if _client is None:
-        headers = {"anthropic-workspace-id": config.WORKSPACE_ID} if config.WORKSPACE_ID else None
-        _client = anthropic.Anthropic(timeout=180.0, max_retries=1, default_headers=headers)
-    return _client
 
 
 def _obj(props: dict) -> dict:
@@ -47,46 +20,8 @@ _S = {"type": "string"}
 
 
 def ask(prompt: str, schema: dict) -> dict:
-    """Send one prompt and return the JSON object Claude answers with."""
-    client = _get_client()
-    kwargs = dict(
-        model=config.MODEL,
-        max_tokens=16000,
-        output_config={"effort": config.EFFORT, "format": {"type": "json_schema", "schema": schema}},
-        messages=[{"role": "user", "content": prompt}],
-    )
-    try:
-        if config.MODEL in FALLBACK_MODELS:
-            response = client.beta.messages.create(betas=["server-side-fallback-2026-07-01"], fallbacks="default", **kwargs)
-        else:
-            response = client.messages.create(**kwargs)
-    except anthropic.AuthenticationError:
-        raise AIError("auth", "The Anthropic API key was rejected. Check ANTHROPIC_API_KEY in the .env file.")
-    except anthropic.PermissionDeniedError:
-        raise AIError("auth", "This API key isn’t allowed to use the configured model.")
-    except anthropic.NotFoundError:
-        raise AIError("config", f"The model “{config.MODEL}” wasn’t found. Check SAKUBUN_MODEL.")
-    except anthropic.RateLimitError:
-        raise AIError("rate_limited", "Claude is rate-limiting requests right now. Wait a minute, then try again.", 429)
-    except anthropic.BadRequestError as e:
-        if "workspace" in str(e.message).lower():
-            raise AIError("config", "This API key isn’t tied to a workspace, so the API doesn’t know which one to bill. "
-                          "Add ANTHROPIC_WORKSPACE_ID to the .env file, or create a key inside a workspace instead.")
-        raise AIError("bad_request", f"Claude rejected the request: {e.message}")
-    except anthropic.APIStatusError as e:
-        raise AIError("upstream", f"Claude returned an error ({e.status_code}). Try again shortly.")
-    except anthropic.APIConnectionError:
-        raise AIError("network", "Couldn’t reach the Anthropic API. Check this machine’s internet connection.")
-
-    if response.stop_reason == "refusal":
-        raise AIError("refused", "Claude declined to work on this text.")
-    if response.stop_reason == "max_tokens":
-        raise AIError("too_long", "The answer was cut off. Try a shorter piece of text.")
-    text = next((b.text for b in response.content if b.type == "text"), "")
-    try:
-        return json.loads(text)
-    except json.JSONDecodeError:
-        raise AIError("invalid_json", "The answer came back unreadable. Try again.")
+    """Send one prompt to the configured AI provider and return the JSON object it answers with."""
+    return llm.complete_json(prompt, schema)
 
 
 def _numbered(sentences: list[dict]) -> str:

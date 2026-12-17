@@ -9,7 +9,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import ai, analyzer, config, dictionary, grammar, reading
+from . import ai, analyzer, config, dictionary, grammar, llm, reading
 from .game import GameError
 from .game import routes as game
 
@@ -59,7 +59,7 @@ class QuestionIn(BaseModel):
 
 @app.get("/api/status")
 def status():
-    return {"ai": {"enabled": config.ai_configured(), "model": config.MODEL},
+    return {"ai": llm.status(),
             "dictionary": {"entries": dictionary.count()}, "grammar": {"entries": len(grammar.ENTRIES)},
             "game": {"enabled": config.GAME_ENABLED}}
 

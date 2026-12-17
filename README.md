@@ -3,16 +3,17 @@
 A self-hosted web app for practicing Japanese writing and taking apart sentences from Japanese sources. React frontend, Python (FastAPI) backend.
 
 - **Write (書く)**: one text box. Type Japanese, then "Read back" to see the same box with furigana, or "Check" when you're done. Problems are underlined with an explanation and a hint; the corrected version stays hidden until you ask for it. "What does this say?" translates what you actually wrote. No autocomplete and no suggestions while typing.
-- **Read (読む)**: paste Japanese text to get a per-sentence breakdown: words coloured by part of speech, plus the grammar patterns spotted in each sentence. English can be hidden, shown, or held back until you've had a go: in "Guess first" mode you write what you think a sentence means, and Claude tells you what you got right and what you misread before showing the translation.
+- **Read (読む)**: paste Japanese text to get a per-sentence breakdown: words coloured by part of speech, plus the grammar patterns spotted in each sentence. English can be hidden, shown, or held back until you've had a go: in "Guess first" mode you write what you think a sentence means, and the AI tells you what you got right and what you misread before showing the translation.
 - **Play (遊ぶ)**: read the Japanese in a game as you play. The server screenshots the game's text box and reads it with a local OCR model when you press a hotkey, tap Capture, or let it watch for changes; lines copied by a text hooker (Textractor and similar) come in through the clipboard. Every device with the app open, a second monitor or your phone, shows each line as it arrives, with the same furigana, look-up and guess-first tools. Off by default; see "Play mode" below.
 - **Look up (辞書 / 文法)**: tap any word, or press "Look up", and a drawer slides in with the dictionary (about 191,000 JMdict entries, searchable by Japanese, kana, rōmaji or English) and the grammar reference (470 entries following Genki I, Genki II and Tobira, searchable by pattern, rōmaji or English idea such as "or", "have to", "even if"). Furigana and display settings are in the same drawer.
 
-Furigana, the dictionary, the grammar reference and the word-by-word breakdown run entirely on your machine. The writing check, translation and sentence explanations call the Claude API and need an Anthropic API key.
+Furigana, the dictionary, the grammar reference and the word-by-word breakdown run entirely on your machine. The writing check, translation, sentence explanations and guess grading are done by an AI. By default that is Claude, through the Claude Code command-line tool signed in with your own Claude account, so it uses your Claude plan and needs no API key. See "AI features" below.
 
 ## Requirements
 
 - Python 3.10 or newer
 - Node.js 18 or newer (only to build the frontend)
+- [Claude Code](https://code.claude.com/docs/en/setup), signed in with your Claude account (only for the AI features)
 
 ## Setup
 
@@ -36,24 +37,48 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Install the backend (Windows PowerShell):
+Install the backend (Windows PowerShell). These call the programs inside `.venv` directly, so PowerShell's script policy doesn't get in the way; if `npm` above is refused for the same reason, type `npm.cmd` instead:
 
 ```powershell
 cd backend
 py -m venv .venv
-.venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+.venv\Scripts\pip install -r requirements.txt
 ```
 
-Copy `.env.example` to `.env` in the repository root and add your `ANTHROPIC_API_KEY`. Skip this and the app still works, with the AI buttons reporting that no key is set.
+Copy `.env.example` to `.env` in the repository root. Every setting in it is optional.
+
+## AI features
+
+The AI features run the Claude Code command-line tool (`claude`) on the same PC as the server, one short request per button press. It uses the Claude account you signed in with, so requests count against your Claude plan's usage limits (the same limits as chatting with Claude and using Claude Code), and no API key or API credits are involved.
+
+1. Install Claude Code: https://code.claude.com/docs/en/setup
+2. In a terminal, run `claude` once and sign in with your Claude account. Close it again.
+3. Start (or restart) Sakubun Desk.
+
+The server finds `claude` on your PATH. If it lives somewhere else, set `SAKUBUN_CLAUDE_PATH` to the full path. If it is missing or not signed in, the AI buttons say so and everything else keeps working.
+
+Each request runs `claude -p` in an empty temporary folder with all of its tools turned off and nothing saved to your Claude Code history, so it can only answer the prompt. If `ANTHROPIC_API_KEY` is set on the PC, the server hides it from the CLI so it never switches to API billing.
+
+This is your own Claude account used for yourself on your own PC. Don't let other people use your copy: Anthropic doesn't allow apps to offer claude.ai sign-in or plan limits to other users.
+
+Other ways to answer the AI requests (`SAKUBUN_AI` in `.env`):
+
+| Value | What answers |
+|---|---|
+| `claude-cli` (default) | Claude Code with your Claude plan |
+| `anthropic-api` | The Claude API, billed to `ANTHROPIC_API_KEY` |
+
+A locally hosted model (Ollama, LM Studio and the like) is planned as a third option; `backend/app/llm.py` is where it plugs in.
 
 ## Run
 
-From `backend/`, with the virtual environment active:
+From `backend/`:
 
 ```bash
-python -m app
+.venv/bin/python -m app
 ```
+
+On Windows: `.venv\Scripts\python -m app`
 
 Open http://localhost:8000. The first start takes a few extra seconds while it builds the dictionary database (`backend/data/dict.sqlite`, about 50 MB) from the JSON files.
 
@@ -61,7 +86,7 @@ Open http://localhost:8000. The first start takes a few extra seconds while it b
 
 By default the server only answers on the computer it runs on. To use it from your phone or another machine on your LAN or tailnet, set `SAKUBUN_HOST=0.0.0.0` in `.env`, restart, and open `http://<that computer's address>:8000`.
 
-There is no login. Anyone who can reach the port can use the app, and every AI request is billed to your API key, so only expose it on a network you trust (a Tailscale tailnet is a good fit) and never forward the port to the internet.
+There is no login. Anyone who can reach the port can use the app, and every AI request uses your Claude plan, so only expose it on a network you trust (a Tailscale tailnet is a good fit) and never forward the port to the internet.
 
 ## Play mode (reading games)
 
@@ -101,16 +126,18 @@ All read from `.env` (see `.env.example`).
 
 | Variable | Default | What it does |
 |---|---|---|
-| `ANTHROPIC_API_KEY` | none | Enables the AI features |
-| `ANTHROPIC_WORKSPACE_ID` | none | Workspace to bill, needed only when the key is not tied to one workspace |
-| `SAKUBUN_MODEL` | `claude-opus-5-5` | Claude model used for checks and explanations. `claude-sonnet-5-5` and `claude-haiku-5-5` cost less |
+| `SAKUBUN_AI` | `claude-cli` | What answers the AI requests: `claude-cli` or `anthropic-api` |
+| `SAKUBUN_CLAUDE_PATH` | found on PATH | Full path to the `claude` program, if it isn't on PATH |
+| `SAKUBUN_MODEL` | Claude Code's default | Model name or alias, such as `sonnet`, `opus` or `haiku`. Lighter models use less of your plan |
 | `SAKUBUN_EFFORT` | `medium` | How much the model thinks: `low`, `medium` or `high` |
+| `ANTHROPIC_API_KEY` | none | Only for `SAKUBUN_AI=anthropic-api` |
+| `ANTHROPIC_WORKSPACE_ID` | none | Only for `anthropic-api`, when the key is not tied to one workspace |
 | `SAKUBUN_HOST` | `127.0.0.1` | Address the server listens on |
 | `SAKUBUN_PORT` | `8000` | Port |
 | `SAKUBUN_GAME` | off | Set to `1` to enable Play mode |
 | `SAKUBUN_GAME_HOTKEY` | `ctrl+shift+j` | Starting capture hotkey (the one saved in capture setup takes over) |
 
-AI requests only happen when you press a button (check, "what does this say", explain or check a guess, "ask Claude which structure…"). Each one is a single API call of a few thousand tokens at most.
+AI requests only happen when you press a button (check, "what does this say", explain or check a guess, "ask Claude which structure…"). Each one is a single request; through Claude Code they took about 5 to 20 seconds in testing.
 
 ## Development
 
@@ -124,7 +151,7 @@ cd backend && python -m app
 cd frontend && npm run dev
 ```
 
-Backend tests (they replace Claude with canned answers, so no key is needed):
+Backend tests (they replace the AI with canned answers and a stand-in `claude` program, so nothing is sent anywhere):
 
 ```bash
 cd backend && pip install -r requirements-dev.txt && pytest
@@ -138,7 +165,8 @@ cd backend && pip install -r requirements-dev.txt && pytest
 | `backend/app/analyzer.py` | Tokenizing (Janome), furigana alignment, conjugation chains |
 | `backend/app/dictionary.py` | Builds and searches the SQLite dictionary |
 | `backend/app/grammar.py` | Grammar search, lookup and pattern spotting |
-| `backend/app/ai.py` | Prompts and Claude API calls |
+| `backend/app/ai.py` | The prompts and answer formats for each AI feature |
+| `backend/app/llm.py` | Who answers them: Claude Code CLI or the Claude API (and later a local model) |
 | `backend/app/game/` | Play mode: screenshots, text-box reshaping and OCR, hotkey, clipboard, auto-watch and the live feed |
 | `backend/data/` | JMdict (four JSON files), KANJIDIC2 subset, grammar reference |
 | `frontend/src/App.jsx` | Page shell: the two views and the look-up drawer |
@@ -154,7 +182,7 @@ The first version of this app was a single static page published as a Claude art
 - The Genki and Tobira grammar lists were compiled from memory and learner-made lists, not checked against the books. Some Tobira items may be missing or in the wrong chapter. Explanations and example sentences are original.
 - Furigana comes from a tokenizer and is sometimes wrong for ambiguous readings.
 - AI checks and explanations can be wrong.
-- The real Claude API call has not been exercised in automated tests; they use canned answers.
+- The automated tests use canned AI answers. Each AI feature was also run once for real through Claude Code on Linux; the Windows-specific handling of the `claude` program is only covered by tests.
 - Play mode's Windows parts (global hotkey, real screen capture, the Windows clipboard) have only been tested with stand-ins, not on a real Windows PC. The OCR model was run for real, but on rendered test images with a plain font, not on real game screens; stylized fonts and text over busy scenery will read less reliably.
 
 ## Data and licenses

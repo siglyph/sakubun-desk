@@ -2,5 +2,6 @@ fastapi>=0.115
 uvicorn[standard]>=0.30
 janome>=0.5.0
 wanakana-python>=1.2
+# Only used when SAKUBUN_AI=anthropic-api; the default (Claude Code CLI) needs nothing extra.
 anthropic>=2.8
 python-dotenv>=1.0

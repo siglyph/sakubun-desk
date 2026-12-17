@@ -42,7 +42,8 @@ export default function App() {
   const openDrawer = useCallback(tab => { setDrawerTab(tab); setDrawer(tab); }, []);
   const lookupWord = useCallback(word => { setLookup({ word }); openDrawer('dict'); }, [openDrawer]);
   const openGrammar = useCallback(id => { setGrammarOpen({ id }); openDrawer('grammar'); }, [openDrawer]);
-  const aiEnabled = status ? !!status.ai?.enabled : true;
+  // Why the AI features are off, as the server reports it; empty while they work (or before the status arrives).
+  const aiProblem = status?.ai && !status.ai.enabled ? status.ai.problem || 'the AI provider is not set up.' : '';
 
   return (
     <SettingsProvider>
@@ -63,8 +64,8 @@ export default function App() {
         <main className="page">
           {status?.offline && <p className="muted" style={{ marginBottom: 14 }}>Can’t reach the Sakubun Desk server. Start the backend, then reload this page.</p>}
           {/* Both views stay mounted so a draft and its results survive switching tabs. */}
-          <div hidden={view !== 'write'}><WriteView onLookup={lookupWord} onOpenGrammar={openGrammar} aiEnabled={aiEnabled} /></div>
-          <div hidden={view !== 'read'}><ReadView onLookup={lookupWord} onOpenGrammar={openGrammar} aiEnabled={aiEnabled} /></div>
+          <div hidden={view !== 'write'}><WriteView onLookup={lookupWord} onOpenGrammar={openGrammar} aiProblem={aiProblem} /></div>
+          <div hidden={view !== 'read'}><ReadView onLookup={lookupWord} onOpenGrammar={openGrammar} aiProblem={aiProblem} /></div>
           {played && <div hidden={view !== 'play'}><GameView onLookup={lookupWord} onOpenGrammar={openGrammar} /></div>}
         </main>
       </div>

@@ -62,7 +62,7 @@ export function SettingsPanel() {
         <div className="label">About and data sources</div>
         <div>Dictionary data: <a href="https://www.edrdg.org/jmdict/j_jmdict.html">JMdict</a> and <a href="https://www.edrdg.org/wiki/index.php/KANJIDIC_Project">KANJIDIC2</a>, © Electronic Dictionary Research and Development Group, used under CC BY-SA 4.0. Readings by Janome with the IPA dictionary.</div>
         <div>Grammar notes follow the lesson order of Genki I, Genki II and Tobira; the explanations and examples are written for this app.</div>
-        <div>Checks, translations and sentence explanations are written by Claude and can be wrong.</div>
+        <div>Checks, translations and sentence explanations are written by an AI model (Claude, through Claude Code, unless set otherwise) and can be wrong.</div>
       </div>
     </div>
   );

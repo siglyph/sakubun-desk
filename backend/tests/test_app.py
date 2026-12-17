@@ -74,10 +74,13 @@ def test_read_spots_patterns(client):
     assert any("ようにする" in g["pattern"] for g in s["detected"])
 
 
-def test_ai_routes_without_a_key(client, monkeypatch):
-    monkeypatch.setattr("app.config.ai_configured", lambda: False)
+def test_ai_routes_when_the_ai_is_unavailable(client, monkeypatch):
+    monkeypatch.setattr("app.config.AI_PROVIDER", "claude-cli")
+    monkeypatch.setattr("app.config.CLAUDE_PATH", "/nowhere/claude")
     r = client.post("/api/ai/check", json={"text": "テストです。"})
     assert r.status_code == 503 and r.json()["code"] == "ai_disabled"
+    status = client.get("/api/status").json()["ai"]
+    assert status["enabled"] is False and status["provider"] == "claude-cli" and "/nowhere/claude" in status["problem"]
 
 
 def test_check_shapes_claude_answer(client, monkeypatch):

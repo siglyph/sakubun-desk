@@ -11,8 +11,13 @@ load_dotenv(ROOT / ".env")
 
 HOST = os.getenv("SAKUBUN_HOST", "127.0.0.1")
 PORT = int(os.getenv("SAKUBUN_PORT", "8000"))
-MODEL = os.getenv("SAKUBUN_MODEL", "claude-opus-5-5")
-EFFORT = os.getenv("SAKUBUN_EFFORT", "medium")
+# Which AI answers the AI features: "claude-cli" (Claude Code, your Claude plan) or "anthropic-api".
+AI_PROVIDER = os.getenv("SAKUBUN_AI", "claude-cli").strip().lower() or "claude-cli"
+# Full path to the claude program, only needed when it is not on PATH.
+CLAUDE_PATH = os.getenv("SAKUBUN_CLAUDE_PATH", "").strip()
+# Model name or alias (sonnet, opus, haiku). Empty: Claude Code's own default model.
+MODEL = os.getenv("SAKUBUN_MODEL", "").strip()
+EFFORT = os.getenv("SAKUBUN_EFFORT", "medium").strip()
 # Only needed for an API key that is not tied to one workspace (the API then asks which to bill).
 WORKSPACE_ID = os.getenv("ANTHROPIC_WORKSPACE_ID", "").strip()
 # Game mode screenshots the PC and reads its clipboard, and the app has no login, so it is off
@@ -21,9 +26,3 @@ GAME_ENABLED = os.getenv("SAKUBUN_GAME", "").strip().lower() in ("1", "true", "o
 GAME_HOTKEY = os.getenv("SAKUBUN_GAME_HOTKEY", "ctrl+shift+j").strip() or "ctrl+shift+j"
 FRONTEND_DIST = ROOT / "frontend" / "dist"
 
-
-def ai_configured() -> bool:
-    """True when the Anthropic SDK has something to authenticate with."""
-    if os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN") or os.getenv("ANTHROPIC_PROFILE"):
-        return True
-    return (Path.home() / ".config" / "anthropic").is_dir()   # `ant auth login` profile

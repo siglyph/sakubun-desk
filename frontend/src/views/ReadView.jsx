@@ -3,7 +3,7 @@ import { api, store } from '../api.js';
 import { Busy } from '../components/Japanese.jsx';
 import { EnglishModeControl, Sentence, useEnglishMode, useExplain } from '../components/Sentence.jsx';
 
-export default function ReadView({ onLookup, onOpenGrammar, aiEnabled }) {
+export default function ReadView({ onLookup, onOpenGrammar, aiProblem }) {
   const [text, setText] = useState(() => store.get('read', ''));
   // One box, two states: 'edit' is where you paste; 'read' is the sentence-by-sentence breakdown.
   const [mode, setMode] = useState('edit');
@@ -60,7 +60,7 @@ export default function ReadView({ onLookup, onOpenGrammar, aiEnabled }) {
         {[['n', 'noun'], ['v', 'verb'], ['adj', 'adjective'], ['adv', 'adverb'], ['p', 'particle'], ['aux', 'copula / auxiliary']].map(([c, name]) =>
           <span key={c}><i style={{ background: `var(--pos-${c})` }} />{name}</span>)}
       </div>
-      {!aiEnabled && <div className="muted tiny">Explanations and English need an Anthropic API key on the server (see the README). The word-by-word breakdown works without one.</div>}
+      {aiProblem && <div className="muted tiny">Explanations and English are off: {aiProblem} The word-by-word breakdown works without them.</div>}
 
       <div className="pos">
         {sentences.map((s, si) => (
