@@ -1,0 +1,182 @@
+"""The double-click launcher (scripts/launcher.py), with installs, downloads and the browser replaced."""
+import importlib.util
+import json
+import threading
+import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+SPEC = importlib.util.spec_from_file_location("launcher", Path(__file__).resolve().parents[2] / "scripts" / "launcher.py")
+launcher = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(launcher)
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    """A throwaway project folder and home folder."""
+    root = tmp_path / "app"
+    (root / "backend").mkdir(parents=True)
+    monkeypatch.setattr(launcher, "ROOT", root)
+    monkeypatch.setattr(launcher, "BACKEND", root / "backend")
+    monkeypatch.setattr(launcher, "VENV", root / "backend" / ".venv")
+    monkeypatch.setattr(launcher, "ENV_FILE", root / ".env")
+    monkeypatch.setattr(launcher, "STATE_FILE", root / ".launcher.json")
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    for key in ("SAKUBUN_GAME", "SAKUBUN_AI", "SAKUBUN_CLAUDE_PATH", "SAKUBUN_HOST", "SAKUBUN_PORT"):
+        monkeypatch.delenv(key, raising=False)
+    return root
+
+
+def answers(monkeypatch, *replies):
+    """Feed typed answers to ask(); fail the test if it asks more often than expected."""
+    queue = list(replies)
+
+    def fake_input(prompt):
+        if not queue:
+            raise AssertionError(f"unexpected question: {prompt}")
+        return queue.pop(0)
+    monkeypatch.setattr("builtins.input", fake_input)
+    return queue
+
+
+def test_ask_defaults_and_answers(monkeypatch):
+    answers(monkeypatch, "", "", "n", "Yes", "\uff59")
+    assert launcher.ask("q", True) is True and launcher.ask("q", False) is False
+    assert launcher.ask("q", True) is False and launcher.ask("q", False) is True and launcher.ask("q", False) is True
+    monkeypatch.setattr("builtins.input", lambda p: (_ for _ in ()).throw(EOFError))
+    assert launcher.ask("q", True) is True                       # no keyboard: take the default
+
+
+def test_env_file_is_edited_in_place(home):
+    (home / ".env.example").write_text("# comment\nSAKUBUN_GAME=\nSAKUBUN_PORT=8000\n", encoding="utf-8")
+    launcher.ensure_env()
+    launcher.set_env("SAKUBUN_GAME", "1")
+    launcher.set_env("NEW_KEY", "x")
+    assert (home / ".env").read_text(encoding="utf-8") == "# comment\nSAKUBUN_GAME=1\nSAKUBUN_PORT=8000\nNEW_KEY=x\n"
+    assert launcher.game_enabled() and launcher.address() == ("127.0.0.1", 8000)
+
+
+def test_packages_install_only_when_requirements_change(home, monkeypatch):
+    (home / "backend" / "requirements.txt").write_text("fastapi\n")
+    (home / "backend" / "requirements-game.txt").write_text("-r requirements.txt\nmss\n")
+    (launcher.VENV).mkdir(parents=True)
+    calls = []
+    monkeypatch.setattr(launcher.subprocess, "run", lambda cmd, **kw: calls.append(cmd) or launcher.subprocess.CompletedProcess(cmd, 0))
+    launcher.install_packages(game=False)
+    launcher.install_packages(game=False)                       # nothing changed: no second install
+    assert len(calls) == 1 and calls[0][-1].endswith("requirements.txt")
+    launcher.install_packages(game=True)                         # Play mode switched on: its file is installed
+    assert len(calls) == 2 and calls[1][-1].endswith("requirements-game.txt")
+
+
+def test_claude_install_declined_is_not_asked_again(home, monkeypatch):
+    monkeypatch.setattr(launcher, "find_claude", lambda: None)
+    state = {}
+    answers(monkeypatch, "n")
+    assert launcher.setup_claude(state, setup_pass=True) is None and state["declined"] == ["claude_install"]
+    answers(monkeypatch)                                         # a normal start: only a note, no question
+    assert launcher.setup_claude(state, setup_pass=False) is None
+    answers(monkeypatch, "n")                                    # Update asks again
+    launcher.setup_claude(state, setup_pass=True)
+
+
+def test_claude_installed_and_signed_in(home, monkeypatch, tmp_path):
+    found = iter([None, str(tmp_path / "bin" / "claude")])
+    monkeypatch.setattr(launcher, "find_claude", lambda: next(found))
+    ran = []
+    monkeypatch.setattr(launcher.subprocess, "run", lambda cmd, **kw: ran.append(cmd) or launcher.subprocess.CompletedProcess(cmd, 0))
+    logged = iter([False, True])
+    monkeypatch.setattr(launcher, "claude_signed_in", lambda path: next(logged))
+    answers(monkeypatch, "", "")                                 # install: yes, sign in: yes
+    state = {}
+    assert launcher.setup_claude(state, setup_pass=True) == str(tmp_path / "bin")
+    assert ran[0] == launcher.CLAUDE_INSTALL and ran[1][-3:] == ["auth", "login", "--claudeai"]
+    assert state["declined"] == []
+
+
+def test_other_ai_provider_skips_claude(home, monkeypatch):
+    monkeypatch.setenv("SAKUBUN_AI", "anthropic-api")
+    monkeypatch.setattr(launcher, "find_claude", lambda: pytest.fail("should not look for Claude Code"))
+    assert launcher.setup_claude({}, setup_pass=True) is None
+
+
+def test_questions_are_asked_once(home, monkeypatch):
+    monkeypatch.setattr(launcher, "create_shortcut", lambda: "Desktop/Sakubun Desk")
+    state = {}
+    answers(monkeypatch, "", "")                                 # Play mode: default no; shortcut: default yes
+    launcher.ask_play_mode(state, force=False)
+    launcher.ask_shortcut(state, force=False)
+    assert state["answers"] == {"play_mode": False, "shortcut": True} and not launcher.game_enabled()
+    answers(monkeypatch)
+    launcher.ask_play_mode(state, force=False)
+    launcher.ask_shortcut(state, force=False)
+    answers(monkeypatch, "y")                                    # --setup asks again
+    launcher.ask_play_mode(state, force=True)
+    assert launcher.game_enabled()
+
+
+def test_linux_desktop_shortcut(home, monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "WINDOWS", False)
+    monkeypatch.setattr(launcher, "MAC", False)
+    monkeypatch.setattr(launcher, "desktop_dir", lambda: tmp_path / "home" / "Desktop")
+    path = Path(launcher.create_shortcut())
+    text = path.read_text(encoding="utf-8")
+    assert path.name == "sakubun-desk.desktop" and "Terminal=true" in text and f'Exec=bash "{home / "Start Sakubun Desk.command"}"' in text
+    assert (tmp_path / "home" / ".local" / "share" / "applications" / "sakubun-desk.desktop").exists()
+
+
+def test_update_from_zip_keeps_the_users_files(home, tmp_path):
+    (home / ".env").write_text("SAKUBUN_GAME=1\n")
+    (home / "backend" / "data").mkdir()
+    (home / "backend" / "data" / "dict.sqlite").write_bytes(b"built dictionary")
+    (home / "backend" / "app").mkdir()
+    (home / "backend" / "app" / "removed.py").write_text("old")
+    (home / "backend" / "app" / "same.py").write_text("same")
+    archive = tmp_path / "main.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.writestr("sakubun-desk-main/backend/app/same.py", "same")
+        z.writestr("sakubun-desk-main/backend/app/new.py", "new")
+        z.writestr("sakubun-desk-main/.env", "SHOULD_NOT_REPLACE=1\n")
+        z.writestr("sakubun-desk-main/backend/data/dict.sqlite", "should not replace")
+        z.writestr("sakubun-desk-main/frontend/dist/index.html", "<html>")
+    changed = launcher.update_from_zip(archive.as_uri(), root=home)
+    assert changed == 3                                          # new.py, index.html added; removed.py deleted
+    assert (home / "backend" / "app" / "new.py").read_text() == "new" and not (home / "backend" / "app" / "removed.py").exists()
+    assert (home / ".env").read_text() == "SAKUBUN_GAME=1\n" and (home / "backend" / "data" / "dict.sqlite").read_bytes() == b"built dictionary"
+    assert launcher.update_from_zip(archive.as_uri(), root=home) == 0     # second run: already up to date
+
+
+def test_running_app_is_detected_and_reused(home, monkeypatch):
+    class Status(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = json.dumps({"dictionary": {"entries": 1}}).encode()
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Status)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    port = server.server_address[1]
+    monkeypatch.setenv("SAKUBUN_PORT", str(port))
+    opened = []
+    monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *a, **k: pytest.fail("should not start a second server"))
+    try:
+        assert launcher.app_running("127.0.0.1", port)
+        assert launcher.start_server(None) == 0 and opened == [f"http://localhost:{port}/"]
+    finally:
+        server.shutdown()
+
+
+def test_busy_port_is_explained(home, monkeypatch):
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen()
+        monkeypatch.setenv("SAKUBUN_PORT", str(s.getsockname()[1]))
+        with pytest.raises(launcher.Stop, match="already using port"):
+            launcher.start_server(None)

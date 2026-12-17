@@ -12,9 +12,10 @@ backend/data/dict.tmp
 # Play mode settings saved by the app (capture regions, hotkey)
 backend/data/game.json
 
-# Node
+# Node (frontend/dist is committed so people running the app don't need Node;
+# .github/workflows/build-frontend.yml rebuilds it when the source changes)
 node_modules/
-frontend/dist/
 
 # Local settings and secrets
 .env
+.launcher.json

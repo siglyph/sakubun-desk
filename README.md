@@ -9,6 +9,29 @@ A self-hosted web app for practicing Japanese writing and taking apart sentences
 
 Furigana, the dictionary, the grammar reference and the word-by-word breakdown run entirely on your machine. The writing check, translation, sentence explanations and guess grading are done by an AI. By default that is Claude, through the Claude Code command-line tool signed in with your own Claude account, so it uses your Claude plan and needs no API key. See "AI features" below.
 
+## Quick start (no terminal needed)
+
+1. On the GitHub page, click **Code**, then **Download ZIP**. Unzip it somewhere you'll keep it, such as Documents.
+2. Open the unzipped folder and double-click **Start Sakubun Desk** (`Start Sakubun Desk.bat` on Windows, `Start Sakubun Desk.command` on a Mac).
+3. Answer the few questions it asks. It installs what's missing, then opens Sakubun Desk in your browser.
+
+The first run takes a few minutes. After that it starts in seconds. Keep the window it opens while you use the app; closing it stops Sakubun Desk.
+
+What the first run does, asking before each install:
+
+- Installs Python if the computer doesn't have it (on Windows with the built-in installer, `winget`; on a Mac with Homebrew, or it opens python.org).
+- Installs the app's Python packages into a private folder inside the app (`backend/.venv`), so nothing else on the computer is touched.
+- Installs Claude Code with Anthropic's official installer and opens the Claude sign-in page, for the AI features.
+- Offers Play mode (reading games; an extra download of several GB) and a desktop shortcut.
+
+To get a newer version later, double-click **Update Sakubun Desk**. It keeps your settings, and on the next start it asks again about anything you skipped, such as Claude Code. To answer the setup questions again, run the launcher with `--setup` (see "Setup" below).
+
+The first time, the computer may be cautious about the downloaded files:
+
+- **Windows** may show "Windows protected your PC". Click **More info**, then **Run anyway**.
+- **Mac** may say the file can't be opened. Right-click it, choose **Open**, then **Open** again.
+- **Linux**: run `bash "Start Sakubun Desk.command"` in the folder, or use the desktop shortcut it creates.
+
 ## Requirements
 
 - Python 3.10 or newer
@@ -17,9 +40,15 @@ Furigana, the dictionary, the grammar reference and the word-by-word breakdown r
 
 ## Setup
 
-Run these once, from the repository root.
+The double-click files above do all of this. To do it by hand instead, or to re-run setup with options:
 
-Build the frontend:
+```bash
+python3 scripts/launcher.py --setup
+```
+
+The launcher also takes `--update` (get the newest version) and `--no-start` (set up without starting).
+
+Manual steps, from the repository root. The built web page (`frontend/dist`) is committed, so Node.js is only needed to work on the frontend. A GitHub Action rebuilds and commits `frontend/dist` whenever `frontend/src` changes. To build it yourself:
 
 ```bash
 cd frontend
@@ -174,6 +203,10 @@ cd backend && pip install -r requirements-dev.txt && pytest
 | `frontend/src/components/Sentence.jsx` | One analyzed sentence (words, patterns, guess-first), shared by Read and Play |
 | `frontend/src/components/Japanese.jsx` | Furigana rendering and shared pieces |
 | `frontend/src/settings.jsx` | Furigana and display preferences |
+| `frontend/dist/` | The built web page (committed; rebuilt by `.github/workflows/build-frontend.yml`) |
+| `Start Sakubun Desk.*`, `Update Sakubun Desk.*` | Double-click launchers: `.bat` for Windows, `.command` for Mac and Linux |
+| `scripts/bootstrap.ps1`, `scripts/bootstrap.sh` | Make sure Python is installed, then run the launcher |
+| `scripts/launcher.py` | Sets everything up, updates, and starts the app (standard library only) |
 
 The first version of this app was a single static page published as a Claude artifact. It is in the git history (first commit on `main`).
 
