@@ -145,6 +145,31 @@ def test_long_line_is_rewrapped_into_rows():
     assert two_lines.size[1] > 2 * 52 and two_lines.size[0] < 700
 
 
+def outlined_text_over_art(chars=8):
+    """A screen region like a visual novel's: outlined white text at the top, bright pink artwork below and beside it."""
+    img = Image.new("RGB", (1200, 450), (60, 18, 30))
+    d = ImageDraw.Draw(img)
+    for x in (300, 560, 800):                                        # lit windows, taller than any line of text
+        d.rectangle((x, 90, x + 150, 440), fill=(255, 190, 235))
+        d.rectangle((x + 70, 90, x + 80, 440), fill=(90, 30, 50))
+    d.ellipse((850, 60, 1250, 520), fill=(240, 150, 170))            # the character's hair
+    for i in range(chars):                                           # hollow "glyphs" with a dark outline
+        x = 400 + i * 40
+        d.rectangle((x, 30, x + 30, 62), outline=(10, 10, 10), width=7)
+        d.rectangle((x + 2, 32, x + 28, 60), outline=(250, 250, 250), width=3)
+    return img
+
+
+def test_text_is_found_among_bright_artwork():
+    import numpy as np
+    from app.game import layout
+    out = layout.prepare(outlined_text_over_art())
+    px = np.asarray(out).astype(int)
+    pink = (px[..., 0] > 200) & (px[..., 1] < 200) & (px[..., 2] > 150)
+    assert out.size[1] < 100 and 300 <= out.size[0] <= 400           # one line of 8 glyphs, nothing else
+    assert pink.mean() < 0.01                                        # the windows and hair were left out
+
+
 def test_picture_without_text_is_left_alone():
     from app.game import layout
     blank = Image.new("RGB", (800, 200), (30, 60, 40))
@@ -201,6 +226,15 @@ def test_routes(client, hub):
     assert client.post("/api/game/sources", json={"clipboard": True}).json()["sources"]["clipboard"]["on"] is True
     # settings survive a restart
     assert Hub(screen=FakeScreen(), engine=FakeOcr(), read_clipboard=lambda: "", settings_path=hub._settings_path).settings["active"] == "VN"
+
+
+def test_region_test_reads_without_adding_a_line(client, hub):
+    hub.engine.texts = ["地獄のお酒で、"]
+    r = client.post("/api/game/region/test", json={"name": "x", "monitor": 1, "x": 0.1, "y": 0.1, "w": 0.5, "h": 0.1}).json()
+    assert r["text"] == "地獄のお酒で、" and r["japanese"] is True and r["preview"].startswith("data:image/png;base64,")
+    assert client.get("/api/game/lines").json()["lines"] == []
+    hub.engine.texts = [""]
+    assert client.post("/api/game/region/test", json={"monitor": 1, "x": 0, "y": 0, "w": 1, "h": 1}).json()["japanese"] is False
 
 
 def test_off_unless_switched_on(client, monkeypatch):

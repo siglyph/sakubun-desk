@@ -91,6 +91,12 @@ def save_region(body: RegionIn):
     return hub.status()
 
 
+@on.post("/region/test")
+def test_region(body: RegionIn):
+    """Read a region (saved or not) and show what the reader sees there, without adding a line."""
+    return hub.test_region(body.model_dump())
+
+
 @on.post("/region/use")
 def use_region(body: NameIn):
     hub.use_region(body.name)

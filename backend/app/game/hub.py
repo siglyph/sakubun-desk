@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import io
 import re
 import threading
 import time
@@ -78,7 +80,8 @@ class Hub:
         """Add a captured line. Returns None for text that is not Japanese or repeats the last line."""
         text = self._clean(text)
         if len(analyzer.JP_RE.findall(text)) < 2:
-            self._skipped = "No Japanese text was found in the capture region."
+            self._skipped = ("No Japanese text was found in the capture region. Draw the box around just the text, "
+                             "then use Test in capture setup to see what the reader picks up.")
             return None
         with self._lock:
             last = self.lines[-1] if self.lines else None
@@ -160,6 +163,33 @@ class Hub:
             raise GameError("ocr_failed", self.notice, 500)
         finally:
             self._busy.release()
+
+    def test_region(self, region: dict) -> dict:
+        """Read a region without adding a line: what the reader sees there and what it reads."""
+        missing = self.screen.available() or self.engine.available()
+        if missing:
+            raise GameError("not_installed", f"Screen capture is not set up: {missing}. Install backend/requirements-game.txt.", 503)
+        region = capture.clean_region(region)
+        try:
+            image = capture.crop(self.screen.grab(region["monitor"]), region)
+        except Exception as e:
+            raise GameError("grab_failed", f"Couldn’t take a screenshot: {type(e).__name__}: {e}", 500)
+        try:
+            from . import layout
+            seen = layout.prepare(image)
+        except ImportError:                      # numpy arrives with the OCR packages
+            seen = image
+        with self._busy:
+            try:
+                text = self._clean(self.engine.read(image))
+            except Exception as e:
+                raise GameError("ocr_failed", f"OCR failed: {type(e).__name__}: {e}", 500)
+        preview = seen.convert("RGB")
+        preview.thumbnail((900, 600))
+        out = io.BytesIO()
+        preview.save(out, "PNG")
+        return {"text": text, "japanese": len(analyzer.JP_RE.findall(text)) >= 2,
+                "preview": "data:image/png;base64," + base64.b64encode(out.getvalue()).decode("ascii")}
 
     def capture(self, source: str = "button") -> dict | None:
         """Screenshot the saved region now and read it."""

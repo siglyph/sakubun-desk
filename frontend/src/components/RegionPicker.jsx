@@ -13,6 +13,7 @@ export default function RegionPicker({ status, onStatus, onClose }) {
   const [shotFailed, setShotFailed] = useState(false);
   const [hotkey, setHotkey] = useState(status.hotkey);
   const [message, setMessage] = useState('');
+  const [test, setTest] = useState(null);              // { busy } or the reader's result for the drawn box
   const start = useRef(null);
   const shot = useRef(null);
 
@@ -34,6 +35,11 @@ export default function RegionPicker({ status, onStatus, onClose }) {
   };
   const save = () => call(() => api.put('/api/game/region', { name: name.trim() || 'Default', monitor, ...rect }), 'Region saved.');
   const usable = rect && rect.w > 0.01 && rect.h > 0.01;
+  const runTest = async () => {
+    setTest({ busy: true });
+    try { setTest(await api.post('/api/game/region/test', { name: name.trim() || 'Default', monitor, ...rect })); }
+    catch (e) { setTest({ error: e.message }); }
+  };
 
   return (
     <div className="picker">
@@ -41,7 +47,7 @@ export default function RegionPicker({ status, onStatus, onClose }) {
         <h2>Capture setup</h2><span className="grow" />
         <button className="btn" onClick={onClose}>Done</button>
       </div>
-      <p className="muted">Drag a box around where the game shows its text (the dialogue or subtitle box). Keep it tight: the reader handles one block of text, not a whole screen.</p>
+      <p className="muted">Drag a box around where the game shows its text (the dialogue or subtitle box), keeping as little of the characters and scenery inside it as you can. Then press Test to check what the reader picks up before saving.</p>
 
       <div className="row">
         {status.monitors.length > 1 && (
@@ -64,8 +70,23 @@ export default function RegionPicker({ status, onStatus, onClose }) {
       <div className="row">
         <input className="intent" style={{ flex: '1 1 180px', width: 'auto' }} type="text" placeholder="Name this region (the game’s title)" aria-label="Region name"
           maxLength={40} value={name} onChange={e => setName(e.target.value)} />
+        <button className="btn" onClick={runTest} disabled={!usable || test?.busy} title="Read the box now without saving it">Test</button>
         <button className="btn primary" onClick={save} disabled={!usable}>Save region</button>
       </div>
+
+      {test && (
+        <div className="regiontest">
+          {test.busy && <div className="muted">Reading the box… (the first time loads the text reader, which takes a while)</div>}
+          {test.error && <div className="muted">{test.error}</div>}
+          {test.preview && <>
+            <div className="label">What the reader sees</div>
+            <img src={test.preview} alt="The part of the box the reader looks at" />
+            <div className="label">What it reads</div>
+            <div lang="ja" className="jp">{test.text || '(nothing)'}</div>
+            {!test.japanese && <div className="muted tiny">No Japanese text found. Make the box tighter around just the text, with as little of the picture around it as possible, then test again.</div>}
+          </>}
+        </div>
+      )}
 
       {Object.keys(status.presets).length > 0 && (
         <div className="chips"><span className="muted tiny">Saved regions</span>

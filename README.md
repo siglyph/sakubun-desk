@@ -131,7 +131,7 @@ This pulls in [manga-ocr](https://github.com/kha-white/manga-ocr), which needs P
 
 **2. Switch it on**: add `SAKUBUN_GAME=1` to `.env` and restart the server.
 
-**3. Set the region**: open the Play tab, press "Set region", and drag a box around where the game shows its text. Save one region per game. The model reads one block of text, not a whole screen, so the box should cover the dialogue area and little else. The app trims the empty space, ignores the box's frame and any furigana printed above the line, and re-wraps long lines before reading, because the model misreads very wide strips of text.
+**3. Set the region**: open the Play tab, press "Set region", and drag a box around where the game shows its text, with as little of the characters and scenery inside it as you can. Press **Test** to see exactly what the reader picks out of the box and what it reads, adjust if needed, then save. Save one region per game. The app finds the lines of text by their contrast (light text with a dark outline or on a dark box, or dark text on a light box), so colourful artwork in the box is mostly ignored; it then trims the empty space, ignores the box's frame and any furigana row, and re-wraps long lines before reading.
 
 **4. Capture**:
 
