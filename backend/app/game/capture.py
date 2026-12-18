@@ -5,7 +5,7 @@ import importlib.util
 
 
 class ScreenSource:
-    """Grabs monitors with `mss`. Tests pass in their own object with the same three methods."""
+    """Grabs monitors with `mss`. Tests pass in their own object with the same methods."""
 
     def available(self) -> str:
         """Empty string when usable, otherwise what is missing."""
@@ -26,6 +26,14 @@ class ScreenSource:
         with mss.mss() as sct:           # mss handles are per-thread, so open one per grab
             mons = sct.monitors
             shot = sct.grab(mons[monitor if 0 < monitor < len(mons) else 1])
+            return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
+
+    def grab_area(self, left: int, top: int, width: int, height: int):
+        """A part of the desktop, in screen pixels (monitors to the left of or above the main one are negative)."""
+        import mss
+        from PIL import Image
+        with mss.mss() as sct:
+            shot = sct.grab({"left": int(left), "top": int(top), "width": int(width), "height": int(height)})
             return Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
 
 

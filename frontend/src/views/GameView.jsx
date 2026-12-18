@@ -1,48 +1,20 @@
 import { useEffect, useState } from 'react';
 import { api, store } from '../api.js';
+import { LineFeed } from '../components/GameLine.jsx';
 import { Busy } from '../components/Japanese.jsx';
 import RegionPicker from '../components/RegionPicker.jsx';
 import { applySceneEvent } from '../components/SceneView.jsx';
+import OverlayPanel from './OverlayPanel.jsx';
 import ScenePanel from './ScenePanel.jsx';
-import { EnglishModeControl, Sentence, useEnglishMode, useExplain } from '../components/Sentence.jsx';
+import { EnglishModeControl, useEnglishMode, useExplain } from '../components/Sentence.jsx';
 
 const SOURCES = [['clipboard', 'Clipboard'], ['hotkey', 'Hotkey'], ['watch', 'Auto-watch']];
-// Visual novel: text that stays in one dialogue box. Scene: text anywhere on the screen.
-const MODES = [['novel', 'Visual novel'], ['scene', 'Scene']];
-const SOURCE_LABEL = { clipboard: 'clipboard', hotkey: 'hotkey', watch: 'auto-watch', button: 'capture' };
-const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+// Visual novel: text that stays in one dialogue box. Scene: text anywhere on the screen, captured.
+// Overlay: point at text in the running game.
+const MODES = [['novel', 'Visual novel'], ['scene', 'Scene'], ['overlay', 'Overlay']];
 
-/** One captured line: its sentences, plus fixing an OCR mistake or removing it. */
-function Line({ line, englishMode, ai, selected, onPick, onExplain, onStop, onOpenGrammar, onCollapse }) {
-  const [draft, setDraft] = useState(null);          // text while editing, else null
-  const [error, setError] = useState('');
-  const save = async () => {
-    try { await api.patch('/api/game/lines/' + line.id, { text: draft }); setDraft(null); setError(''); } catch (e) { setError(e.message); }
-  };
-  return (
-    <div className="gline">
-      {draft === null ? line.sentences.map((s, si) => (
-        <Sentence key={si + s.text} sentence={s} ai={ai[s.text]} englishMode={englishMode}
-          selected={selected?.startsWith(`${line.id}:${si}:`) ? Number(selected.split(':')[2]) : null}
-          onPick={(item, i) => onPick(item, `${line.id}:${si}:${i}`)}
-          onExplain={guess => onExplain(s, guess)} onStop={() => onStop(s.text)} onOpenGrammar={onOpenGrammar} />
-      )) : (
-        <div className="sent">
-          <textarea className="lineedit" lang="ja" aria-label="Correct the captured text" autoComplete="off" spellCheck={false} rows={2}
-            value={draft} onChange={e => setDraft(e.target.value)} />
-          <div className="row"><button className="btn primary" onClick={save} disabled={!draft.trim()}>Save</button><button className="btn" onClick={() => setDraft(null)}>Cancel</button>
-            {error && <span className="muted">{error}</span>}</div>
-        </div>
-      )}
-      <div className="row tiny muted linemeta">
-        <span>{SOURCE_LABEL[line.source] || line.source} · {clock(line.time)}</span><span className="grow" />
-        {draft === null && <button className="link" onClick={() => setDraft(line.text)}>Fix text</button>}
-        <button className="link" onClick={() => api.delete('/api/game/lines/' + line.id).catch(() => {})}>Remove</button>
-        {onCollapse && <button className="link" onClick={onCollapse}>Close</button>}
-      </div>
-    </div>
-  );
-}
+/** Apply a clear-lines event: everything, only one source's lines, or all but one source's. */
+const cleared = (lines, ev) => lines.filter(l => (ev.only ? l.source !== ev.only : ev.keep ? l.source === ev.keep : false));
 
 function SetupNote({ status }) {
   if (!status.enabled) {
@@ -71,7 +43,6 @@ export default function GameView({ onLookup, onOpenGrammar }) {
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [opened, setOpened] = useState(() => new Set());   // earlier lines expanded for reading
   const [selected, setSelected] = useState(null);
   const [englishMode] = useEnglishMode();
   const { ai, explain, stop } = useExplain(() => lines.slice(0, 4).reverse().map(l => l.text).join(''));
@@ -95,7 +66,7 @@ export default function GameView({ onLookup, onOpenGrammar }) {
       if (ev.type === 'line') setLines(ls => [ev.line, ...ls.filter(l => l.id !== ev.line.id)]);
       else if (ev.type === 'update') setLines(ls => ls.map(l => (l.id === ev.line.id ? ev.line : l)));
       else if (ev.type === 'delete') setLines(ls => ls.filter(l => l.id !== ev.id));
-      else if (ev.type === 'clear') setLines([]);
+      else if (ev.type === 'clear') setLines(ls => cleared(ls, ev));
       else if (ev.type === 'status') setStatus(ev.status);
       else if (ev.type.startsWith('scene')) setScenes(ss => applySceneEvent(ss, ev));
     };
@@ -120,7 +91,6 @@ export default function GameView({ onLookup, onOpenGrammar }) {
   };
   const pick = (item, key) => { setSelected(key); onLookup(item); };
   const lineProps = { englishMode, ai, selected, onPick: pick, onExplain: explain, onStop: stop, onOpenGrammar };
-  const [current, ...earlier] = lines;
   const hasRegion = !!status.presets[status.active];
   const note = message || status.notice || (status.ocr.state === 'loading' ? 'Loading the text reader. The first capture takes a while.' : '');
 
@@ -134,6 +104,14 @@ export default function GameView({ onLookup, onOpenGrammar }) {
       <section className="view" aria-label="Play">
         {modeBar}
         <ScenePanel status={status} onStatus={setStatus} scenes={scenes} live={live} onLookup={onLookup} onOpenGrammar={onOpenGrammar} />
+      </section>
+    );
+  }
+  if (mode === 'overlay') {
+    return (
+      <section className="view" aria-label="Play">
+        {modeBar}
+        <OverlayPanel status={status} onStatus={setStatus} lines={lines.filter(l => l.source === 'overlay')} live={live} lineProps={lineProps} />
       </section>
     );
   }
@@ -161,19 +139,9 @@ export default function GameView({ onLookup, onOpenGrammar }) {
       {busy && <Busy label="Reading the screen…" />}
       {note && <div className="muted">{note}</div>}
 
-      <div className="pos feed">
-        {!current && <div className="empty">No lines yet. Press the hotkey in your game, tap Capture, or copy a line with a text hooker, and it appears here on every device that has this page open.</div>}
-        {current && <Line key={current.id} line={current} {...lineProps} />}
-        {earlier.length > 0 && (
-          <div className="history">
-            <div className="row"><span className="label">Earlier</span><span className="grow" />
-              <button className="link tiny" onClick={() => api.delete('/api/game/lines').catch(() => {})}>Clear all</button></div>
-            {earlier.map(line => opened.has(line.id)
-              ? <Line key={line.id} line={line} {...lineProps} onCollapse={() => setOpened(o => { const n = new Set(o); n.delete(line.id); return n; })} />
-              : <button key={line.id} className="hline" lang="ja" onClick={() => setOpened(o => new Set(o).add(line.id))}>{line.text}</button>)}
-          </div>
-        )}
-      </div>
+      <LineFeed lines={lines.filter(l => l.source !== 'overlay')} lineProps={lineProps}
+        empty="No lines yet. Press the hotkey in your game, tap Capture, or copy a line with a text hooker, and it appears here on every device that has this page open."
+        onClear={() => api.delete('/api/game/lines?keep=overlay').catch(() => {})} />
     </section>
   );
 }

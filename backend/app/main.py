@@ -70,6 +70,10 @@ class WritingIn(BaseModel):
     intent: str = Field(default="", max_length=3000)
 
 
+class TranslateIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
 class ExplainIn(BaseModel):
     sentence: str = Field(min_length=1, max_length=1000)
     context: str = Field(default="", max_length=6000)
@@ -150,6 +154,20 @@ def ai_meaning(body: WritingIn):
 @app.post("/api/ai/explain")
 def ai_explain(body: ExplainIn):
     return ai.explain(body.sentence.strip(), body.context, body.guess.strip())
+
+
+_translations: dict[str, dict] = {}
+
+
+@app.post("/api/ai/translate")
+def ai_translate(body: TranslateIn):
+    """A plain translation of one line; remembered, since the overlay asks again whenever the line is pointed at."""
+    text = body.text.strip()
+    if text not in _translations:
+        if len(_translations) >= 500:
+            _translations.pop(next(iter(_translations)))
+        _translations[text] = ai.translate(text)
+    return _translations[text]
 
 
 @app.post("/api/ai/grammar")

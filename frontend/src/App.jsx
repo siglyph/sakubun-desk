@@ -7,15 +7,22 @@ import GameView from './views/GameView.jsx';
 import DictionaryPane from './views/DictionaryPane.jsx';
 import GrammarPane from './views/GrammarPane.jsx';
 import FreezeView from './views/FreezeView.jsx';
+import OverlayCard from './views/OverlayCard.jsx';
 
 const VIEWS = [['write', '書く', 'Write'], ['read', '読む', 'Read'], ['play', '遊ぶ', 'Play']];
 const DRAWER_TABS = [['dict', '辞書', 'Dictionary'], ['grammar', '文法', 'Grammar'], ['display', '表示', 'Display']];
 
 const viewFromHash = () => { const name = window.location.hash.slice(1); return VIEWS.some(v => v[0] === name) ? name : null; };
 
-/** The freeze-frame window on the gaming PC opens the app at #freeze-<scene>; everything else is the normal app. */
+/**
+ * The gaming PC's own windows open the app at #freeze-<scene> (the frozen frame) and #overlay (the overlay's
+ * card); everything else is the normal app.
+ */
 export default function Root() {
-  return window.location.hash.startsWith('#freeze') ? <SettingsProvider><FreezeView /></SettingsProvider> : <App />;
+  const hash = window.location.hash;
+  if (hash.startsWith('#freeze')) return <SettingsProvider><FreezeView /></SettingsProvider>;
+  if (hash === '#overlay') return <SettingsProvider><OverlayCard /></SettingsProvider>;
+  return <App />;
 }
 
 function App() {

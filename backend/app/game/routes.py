@@ -29,6 +29,8 @@ class SourcesIn(BaseModel):
     clipboard: bool | None = None
     hotkey: bool | None = None
     watch: bool | None = None
+    scene: bool | None = None             # the Scene hotkey
+    overlay: bool | None = None           # the overlay hotkey
 
 
 class RegionIn(BaseModel):
@@ -54,6 +56,15 @@ class TextIn(BaseModel):
 
 class SceneIn(BaseModel):
     freeze: bool = False                  # also show the frozen frame over the game on the PC
+
+
+class OverlayIn(BaseModel):
+    on: bool
+
+
+class OverlaySettingsIn(BaseModel):
+    hotkey: str | None = Field(default=None, max_length=40)
+    english: bool | None = None           # also translate each line with the AI
 
 
 class SceneSettingsIn(BaseModel):
@@ -142,8 +153,9 @@ def delete_line(line_id: int):
 
 
 @on.delete("/lines")
-def clear_lines():
-    hub.clear()
+def clear_lines(only: str = "", keep: str = ""):
+    """Clear the lines: all of them, `only` one source's (the overlay's), or all but one source's."""
+    hub.clear(only, keep)
     return {"ok": True}
 
 
@@ -208,6 +220,26 @@ def close_freeze():
     if hub.scenes.freezer:
         hub.scenes.freezer.hide()
     return {"ok": True}
+
+
+# ---- the live overlay ----
+@on.post("/overlay")
+def set_overlay(body: OverlayIn):
+    """Turn the overlay on the gaming PC on or off (the overlay hotkey does the same)."""
+    hub.overlay.set_active(body.on)
+    return hub.status()
+
+
+@on.post("/overlay-settings")
+def overlay_settings(body: OverlaySettingsIn):
+    hub.set_overlay_settings(body.hotkey, body.english)
+    return hub.status()
+
+
+@on.get("/overlay/card")
+def overlay_card():
+    """What the overlay's card is showing (the card page asks when it opens)."""
+    return {"card": hub.overlay.card()}
 
 
 @on.get("/stream")

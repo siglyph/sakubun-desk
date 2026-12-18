@@ -136,11 +136,12 @@ class Scenes:
             scene = self._new_scene(shot, rects, source, monitor)
         finally:
             self._capturing.release()
-        self.hub._publish({"type": "scene", "scene": self.public(scene)})
+        public = self.public(scene)               # as captured, before any block is read
+        self.hub._publish({"type": "scene", "scene": public})
         if freeze and self.freezer and not self.freezer.problem():
             self.freezer.show(scene["id"], self._monitor_rank(monitor))
         threading.Thread(target=self._read_blocks, args=(scene, shot), daemon=True, name="scene-read").start()
-        return self.public(scene)
+        return public
 
     def _new_scene(self, shot, rects, source, monitor) -> dict:
         W, H = shot.size

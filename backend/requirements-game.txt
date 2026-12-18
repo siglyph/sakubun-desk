@@ -6,6 +6,7 @@ manga-ocr>=0.1.14
 mss>=9.0
 pillow>=10.0
 pyperclip>=1.8
-# Scene mode: finds text anywhere on the screen (models ship inside the package), and the freeze-frame window.
+# Scene mode and the live overlay: find text anywhere on the screen (models ship inside the package), and
+# the freeze-frame and overlay card windows.
 rapidocr_onnxruntime==1.2.3       # newer releases skip Python 3.13+; this one was tested
 pywebview>=5.0; sys_platform == "win32"
