@@ -88,7 +88,7 @@ class QuestionIn(BaseModel):
 def status():
     return {"ai": llm.status(),
             "dictionary": {"entries": dictionary.count()}, "grammar": {"entries": len(grammar.ENTRIES)},
-            "game": {"enabled": config.GAME_ENABLED}, "version": version.VERSION}
+            "game": {"enabled": config.GAME_ENABLED}, "version": version.VERSION, "boot": config.BOOT}
 
 
 # ---- readings ----

@@ -24,6 +24,7 @@ FIND_SIDE = 2000          # screenshots are shrunk to this many pixels on the lo
 FEED_SIDE = 1920          # and to this for the picture shown in the app
 RESCAN_WAIT = 0.25        # seconds for the overlay to disappear from the screen before a rescan's screenshot
 LIVE_SIDE = 1920          # the live game behind the overlay is sent at most this wide
+DARK = 0.3                # a live frame this much darker than the capture means the screenshot shows the overlay
 
 
 class TextFinder:
@@ -119,6 +120,12 @@ def group_lines(rects: list[tuple[int, int, int, int]]) -> list[list[tuple[int, 
     return sorted(blocks, key=lambda b: (b[0][1], b[0][0]))
 
 
+def _brightness(image) -> float:
+    """Average brightness (0-255) of a picture, from a small copy."""
+    from PIL import ImageStat
+    return ImageStat.Stat(image.convert("L").resize((64, 36))).mean[0]
+
+
 def _bounds(block):
     return min(r[0] for r in block), min(r[1] for r in block), max(r[2] for r in block), max(r[3] for r in block)
 
@@ -188,7 +195,7 @@ class Scenes:
         picture.save(out, "JPEG", quality=82)
         with self._lock:
             scene = {"id": self._next_id, "time": time.time(), "source": source, "monitor": monitor,
-                     "width": W, "height": H, "blocks": blocks}
+                     "width": W, "height": H, "blocks": blocks, "_light": _brightness(shot)}
             self._next_id += 1
             if len(self.items) == self.items.maxlen:
                 self._pictures.pop(self.items[0]["id"], None)
@@ -248,6 +255,12 @@ class Scenes:
             raise GameError("live_unavailable", "Windows didn't let the overlay leave itself out of screenshots, "
                                                 "so the snapshot is shown instead of the live game.", 409)
         shot = self.hub.screen.grab(scene["monitor"])
+        light = scene.get("_light", 0)
+        if light >= 24 and _brightness(shot) < light * DARK:
+            # Windows said yes but the screenshot is black, or shows the overlay itself (it darkens itself
+            # frame after frame): no live game on this PC.
+            raise GameError("live_blocked", "Screenshots taken with the overlay open come out dark on this PC, "
+                                            "so the snapshot is shown instead of the live game.", 409)
         width = max(320, min(int(width), LIVE_SIDE, shot.width))
         if shot.width > width:
             shot = shot.resize((width, round(shot.height * width / shot.width)))
@@ -271,7 +284,7 @@ class Scenes:
         return {k: v for k, v in block.items() if not k.startswith("_")}
 
     def public(self, scene: dict) -> dict:
-        return {**{k: v for k, v in scene.items() if k != "blocks"},
+        return {**{k: v for k, v in scene.items() if k != "blocks" and not k.startswith("_")},
                 "image": f"/api/game/scenes/{scene['id']}/image", "blocks": [self._public_block(b) for b in scene["blocks"]]}
 
     def get(self, scene_id: int) -> dict | None:

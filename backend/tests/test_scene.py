@@ -1,5 +1,7 @@
 """Scene mode with the screen, the text finder, the reader and the freeze window replaced by stand-ins."""
 import asyncio
+import json
+import sys
 import types
 import io
 import time
@@ -286,7 +288,7 @@ def test_freeze_window_program_follows_commands(monkeypatch, capsys):
                 {"cmd": "show", "scene": 5, "screen": 0}, {"cmd": "show", "scene": 6, "screen": 0, "live": True},
                 {"cmd": "quit"}]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(c) + "\n" for c in commands)))
-    freeze.main(8123, exclude=lambda w: True)
+    freeze.main(8123, exclude=lambda w: True, watch=False)
     for w in made[1:]:
         for fn in w.events.shown.handlers:
             fn()                                  # pywebview: the window is up; it leaves itself out of screenshots
@@ -321,6 +323,51 @@ def test_translation_is_asked_once_per_line(monkeypatch):
     for _ in range(2):
         assert client.post("/api/ai/translate", json={"text": "雰囲気を変えて"}).json() == {"translation": "Let's change the mood."}
     assert len(calls) == 1 and "雰囲気を変えて" in calls[0]
+
+
+def test_window_program_quits_when_its_server_is_gone():
+    from app.game import freeze
+    answers = iter([True, False, True, False, False, False])
+    quit_calls = []
+    freeze.watch_server("http://x/", "b1", lambda: quit_calls.append(1), every=0, misses=3, alive=lambda base, boot: next(answers))
+    assert quit_calls == [1]                                  # three misses in a row, not before
+
+    class Opener:
+        def __init__(self, body):
+            self.body = body
+
+        def open(self, url, timeout):
+            if self.body is None:
+                raise OSError("connection refused")
+            return io.BytesIO(json.dumps(self.body).encode())
+    assert freeze.server_alive("http://x/", "b1", Opener({"boot": "b1"})) is True
+    assert freeze.server_alive("http://x/", "b1", Opener({"boot": "b2"})) is False   # a restarted server
+    assert freeze.server_alive("http://x/", "b1", Opener(None)) is False
+    listing = ("4242\tC:\\Python\\python.exe -m app.game.freeze 8000 9a8b7c\n"
+               "4243\tC:\\Python\\python.exe -m app\n"                      # the server itself: left alone
+               "4244\tpythonw.exe -m app.game.overlay_window 8000\n"         # from the version before
+               "garbage line\n")
+    run = lambda *a, **k: types.SimpleNamespace(stdout=listing)
+    assert freeze.leftover_windows("win32", run) == [4242, 4244]
+    assert freeze.leftover_windows("linux", run) == []
+
+
+def test_status_tells_helper_windows_which_server_this_is():
+    assert TestClient(app).get("/api/status").json()["boot"] == config.BOOT
+
+
+def test_dark_live_frames_fall_back_to_the_snapshot(hub):
+    bright = Image.new("RGB", (2000, 1577), (180, 160, 200))
+    hub.screen.grab = lambda m: bright
+    scene = hub.scenes.capture("button")
+    hub.scenes.freezer.visible = hub.scenes.freezer.excluded = True
+    assert hub.scenes.live_frame(scene["id"], 800)[:2] == b"\xff\xd8"
+    hub.screen.grab = lambda m: Image.new("RGB", (2000, 1577), (12, 12, 12))   # black, or the overlay itself
+    from app.game import GameError
+    with pytest.raises(GameError) as e:
+        hub.scenes.live_frame(scene["id"], 800)
+    assert e.value.code == "live_blocked" and e.value.status == 409
+    assert "_light" not in scene
 
 
 def test_window_handle_learns_whether_it_is_left_out_of_screenshots():

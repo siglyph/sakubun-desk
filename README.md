@@ -189,6 +189,8 @@ Things to know:
 - The overlay only takes screenshots and shows its own window; it never touches the game's process.
 - If the game is on a second monitor, choose that monitor under Settings in Scene mode.
 - Text the finder splits into pieces (large or spaced-out lettering) is joined back into one box.
+- The overlay window closes itself when its server stops or restarts, and a server that starts closes any overlay window an earlier one left behind (one that outlives its server sits on top of the game, black).
+- If screenshots taken with the overlay open come out dark (Windows didn't really leave the overlay out of them), the overlay switches to the snapshot by itself and says so.
 - The live background, the hotkey and the window's focus were only tested with stand-ins here; on a real Windows PC the overlay came up with its boxes, and the first live version (a see-through window) was black there, which the screenshot approach replaces.
 
 ## Settings

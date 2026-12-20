@@ -18,14 +18,42 @@ Exclusive-fullscreen games may minimize while it is up; borderless windowed work
 """
 from __future__ import annotations
 
+import base64
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import threading
+import time
+import urllib.request
 from pathlib import Path
 
 BACKEND = Path(__file__).resolve().parent.parent.parent
+HELPERS = ("app.game.freeze", "app.game.overlay_window")    # window programs this app has started, now and before
+
+
+def leftover_windows(platform: str = sys.platform, run=subprocess.run) -> list[int]:
+    """Process ids of overlay window programs still running from an earlier server (Windows only).
+
+    One that outlived its server stays on top of everything, black, showing a scene nobody has any more.
+    """
+    if platform != "win32":
+        return []
+    script = ("Get-CimInstance Win32_Process -Filter \"Name LIKE 'python%'\" | "
+              "ForEach-Object { \"$($_.ProcessId)`t$($_.CommandLine)\" }")
+    try:
+        encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")    # no quoting troubles
+        out = run(["powershell", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded], capture_output=True,
+                  text=True, timeout=20, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    found = []
+    for line in out.splitlines():
+        pid, _, command = line.partition("\t")
+        if pid.strip().isdigit() and int(pid) != os.getpid() and any(f"-m {h}" in command for h in HELPERS):
+            found.append(int(pid))
+    return found
 
 
 class FreezeWindow:
@@ -37,6 +65,7 @@ class FreezeWindow:
         self.excluded = False                     # the window is left out of screenshots, so the live game can be shown
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
+        self._cleaned = False
 
     def problem(self) -> str:
         if sys.platform != "win32":
@@ -50,8 +79,14 @@ class FreezeWindow:
         with self._lock:
             if self.problem() or (self._proc and self._proc.poll() is None):
                 return
+            if not self._cleaned:                 # once per server: close windows an earlier server left behind
+                self._cleaned = True
+                for pid in leftover_windows():
+                    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True,
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
             flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-            self._proc = subprocess.Popen([sys.executable, "-m", "app.game.freeze", str(self.port)], cwd=BACKEND,
+            from .. import config
+            self._proc = subprocess.Popen([sys.executable, "-m", "app.game.freeze", str(self.port), config.BOOT], cwd=BACKEND,
                                           stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8",
                                           creationflags=flags)
             threading.Thread(target=self._listen, args=(self._proc,), daemon=True, name="freeze-events").start()
@@ -139,7 +174,28 @@ def _refocus(hwnd) -> None:
         ctypes.windll.user32.SetForegroundWindow(hwnd)
 
 
-def main(port: int, exclude=_exclude_from_capture) -> None:
+def server_alive(base: str, boot: str, opener=None) -> bool:
+    """Whether the server that started this program still runs (a restarted server has a new boot id)."""
+    opener = opener or urllib.request.build_opener(urllib.request.ProxyHandler({}))   # local: never via a proxy
+    try:
+        with opener.open(base + "api/status", timeout=3) as r:
+            return not boot or json.loads(r.read().decode("utf-8")).get("boot") == boot
+    except (OSError, ValueError):
+        return False
+
+
+def watch_server(base: str, boot: str, quit_program, every: float = 2.0, misses: int = 3, alive=server_alive) -> None:
+    """Quit the program once its server has been gone (or replaced) for a few checks in a row."""
+    gone = 0
+    while True:
+        time.sleep(every)
+        gone = 0 if alive(base, boot) else gone + 1
+        if gone >= misses:
+            quit_program()
+            return
+
+
+def main(port: int, exclude=_exclude_from_capture, boot: str = "", watch=True) -> None:
     import webview
 
     state = {"window": None, "kind": None, "game": None}
@@ -186,6 +242,13 @@ def main(port: int, exclude=_exclude_from_capture) -> None:
                 break
         for win in list(webview.windows):
             win.destroy()
+        if watch:
+            threading.Timer(3, lambda: os._exit(0)).start()   # in case a window won't close: the program must end
+
+    if watch:
+        # Never outlive the server: a window left behind would sit on top of the game, black.
+        threading.Thread(target=watch_server, args=(base, boot, lambda: os._exit(0)), daemon=True,
+                         name="freeze-watchdog").start()
 
     # pywebview needs a window before it starts; this one stays hidden and only keeps the program alive.
     webview.create_window("Sakubun Desk (freeze-frame)", html="<html></html>", hidden=True)
@@ -193,4 +256,4 @@ def main(port: int, exclude=_exclude_from_capture) -> None:
 
 
 if __name__ == "__main__":
-    main(int(sys.argv[1]) if len(sys.argv) > 1 else 8000)
+    main(int(sys.argv[1]) if len(sys.argv) > 1 else 8000, boot=sys.argv[2] if len(sys.argv) > 2 else "")

@@ -52,8 +52,9 @@ function LiveGame({ sceneId, onUnavailable }) {
         try {
           const r = await fetch(`/api/game/scenes/${sceneId}/live?w=${width}`, { cache: 'no-store' });
           if (r.status === 410) return;                    // the overlay was closed
-          if (r.status === 409) {                          // not (yet) left out of screenshots
-            if (++refused >= 12) { onUnavailable(); return; }
+          if (r.status === 409) {                          // not (yet) left out of screenshots, or they come out dark
+            const code = await r.json().then(j => j.code).catch(() => '');
+            if (code === 'live_blocked' || ++refused >= 12) { onUnavailable(); return; }
             await pause(250);
             continue;
           }

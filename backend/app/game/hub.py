@@ -264,7 +264,8 @@ class Hub:
             self._start(name)
         freezer = self.scenes.freezer
         if freezer and self.settings.get("freeze") and not freezer.problem() and not self.scenes.problem():
-            freezer.start()                       # warm up in the background so the first freeze is instant
+            # Warm up in the background so the first overlay comes up quickly (and leftovers are cleared first).
+            threading.Thread(target=freezer.start, daemon=True, name="freeze-start").start()
 
     def stop(self) -> None:
         self.running = False

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import uuid
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -11,6 +12,8 @@ load_dotenv(ROOT / ".env")
 
 HOST = os.getenv("SAKUBUN_HOST", "127.0.0.1")
 PORT = int(os.getenv("SAKUBUN_PORT", "8000"))
+# A new value each time the server starts, so its helper windows can tell when the server they belong to is gone.
+BOOT = uuid.uuid4().hex[:12]
 # Which AI answers the AI features: "claude-cli" (Claude Code, your Claude plan) or "anthropic-api".
 AI_PROVIDER = os.getenv("SAKUBUN_AI", "claude-cli").strip().lower() or "claude-cli"
 # Full path to the claude program, only needed when it is not on PATH.
