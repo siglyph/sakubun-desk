@@ -47,7 +47,8 @@ def meanings(sentences: list[dict], limit: int = 10) -> list[dict]:
             out.append({"s": it["s"], "base": it["base"], "parts": it["parts"],
                         # A word written in kana in the text is shown that way, not with the dictionary's kanji.
                         "head": entry["head"] if entry["kanji"] and analyzer.has_kanji(it["base"]) else [[it["base"], None]],
-                        "gloss": gloss, "steps": [st for st in steps if st], "cls": it["cls"]})
+                        "gloss": gloss, "steps": [st for st in steps if st], "cls": it["cls"],
+                        "item": it})                  # the word as it is in the text, for looking it up
             if len(out) >= limit:
                 return out
     return out

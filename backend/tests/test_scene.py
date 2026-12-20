@@ -6,8 +6,9 @@ import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
 
-from app import config
+from app import ai, config, reading
 from app.game import routes as game
+from app.game import scene as scene_module
 from app.game.hub import Hub
 from app.game.scene import group_lines
 from app.main import app
@@ -68,9 +69,9 @@ class FakeFreezer:
     def stop(self):
         pass
 
-    def show(self, scene_id, rank):
+    def show(self, scene_id, rank, live=False):
         self.visible = True
-        self.shown.append((scene_id, rank))
+        self.shown.append((scene_id, rank, live))
 
     def hide(self):
         self.visible = False
@@ -111,6 +112,8 @@ def test_scene_is_found_grouped_and_read(hub):
     done = wait_read(hub, scene["id"])
     assert [b["status"] for b in done["blocks"]] == ["done", "done", "empty", "done"]     # "５００" has no Japanese
     assert done["blocks"][0]["sentences"][0]["items"] and 0.2 < done["blocks"][0]["x"] < 0.3
+    # Each box also has its words' meanings, for the overlay's card.
+    assert [w["base"] for w in done["blocks"][0]["words"]][:3] == ["ダーリン", "地獄", "酒"]
     assert hub.scenes.picture(scene["id"])[:2] == b"\xff\xd8"                          # a JPEG for the app
 
 
@@ -127,14 +130,30 @@ def test_blocks_reach_the_feed_as_they_are_read(hub):
     assert events[1]["block"]["text"].startswith("ダーリン")
 
 
-def test_scene_hotkey_freezes_then_closes(hub):
-    hub.scenes.hotkey_pressed()                                               # capture + freeze over the game
-    assert hub.scenes.freezer.shown == [(1, 1)]                               # monitor 1 is second from the left
+def test_scene_hotkey_opens_the_overlay_then_closes_it(hub):
+    hub.scenes.hotkey_pressed()                                               # capture + overlay over the game
+    assert hub.scenes.freezer.shown == [(1, 1, True)]                         # monitor 1 is second from the left; live
     hub.scenes.hotkey_pressed()                                               # pressed again: back to the game
     assert hub.scenes.freezer.visible is False and len(hub.scenes.items) == 1
+    hub.set_scene_settings(background="snapshot")
+    hub.scenes.hotkey_pressed()
+    assert hub.scenes.freezer.shown[-1] == (2, 1, False)                      # over the captured picture
+    hub.scenes.hotkey_pressed()
     hub.set_scene_settings(freeze=False)
     hub.scenes.hotkey_pressed()
-    assert len(hub.scenes.freezer.shown) == 1 and len(hub.scenes.items) == 2   # captured, not frozen
+    assert len(hub.scenes.freezer.shown) == 2 and len(hub.scenes.items) == 3   # captured, no overlay
+
+
+def test_rescan_hides_the_overlay_for_the_screenshot(hub, monkeypatch):
+    monkeypatch.setattr(scene_module, "RESCAN_WAIT", 0)
+    seen = []
+    grab = hub.screen.grab
+    hub.screen.grab = lambda m: seen.append(hub.scenes.freezer.visible) or grab(m)
+    hub.scenes.hotkey_pressed()
+    with TestClient(app) as client:
+        scene = client.post("/api/game/freeze/rescan").json()["scene"]
+    assert scene["id"] == 2 and [s[0] for s in hub.scenes.freezer.shown] == [1, 2]
+    assert seen == [False, False] and hub.scenes.freezer.visible             # the overlay wasn't in the picture
 
 
 def test_scene_monitor_follows_the_setting_or_the_region(hub):
@@ -169,6 +188,12 @@ def test_scene_routes(hub):
         assert fixed["status"] == "done" and fixed["edited"] and fixed["sentences"]
         assert len(client.get("/api/game/scenes").json()["scenes"]) == 1
         assert client.post("/api/game/scene-settings", json={"hotkey": "ctrl+alt+k", "freeze": False}).json()["scene"]["hotkey"] == "ctrl+alt+k"
+        assert status["background"] == "live" and status["english"] is False
+        r = client.post("/api/game/scene-settings", json={"background": "snapshot", "english": True}).json()["scene"]
+        assert r["background"] == "snapshot" and r["english"] is True
+        assert client.post("/api/game/scene-settings", json={"background": "blurry"}).status_code == 422
+        # The Scene hotkey can be switched off from the app.
+        assert client.post("/api/game/sources", json={"scene": False}).json()["sources"]["scene"]["on"] is False
         client.post("/api/game/freeze/close")
         client.delete(f"/api/game/scenes/{scene['id']}")
         assert client.get(f"/api/game/scenes/{scene['id']}").status_code == 404
@@ -213,15 +238,37 @@ def test_freeze_window_program_follows_commands(monkeypatch, capsys):
     fake.start = lambda func: func()
     monkeypatch.setitem(sys.modules, "webview", fake)
     commands = [{"cmd": "show", "scene": 3, "screen": 1}, {"cmd": "hide"}, {"cmd": "show", "scene": 4, "screen": 1},
-                {"cmd": "show", "scene": 5, "screen": 0}, {"cmd": "quit"}]
+                {"cmd": "show", "scene": 5, "screen": 0}, {"cmd": "show", "scene": 6, "screen": 0, "live": True},
+                {"cmd": "quit"}]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(c) + "\n" for c in commands)))
     freeze.main(8123)
-    anchor, first, second = made
+    anchor, first, second, third = made
     assert anchor.kw["hidden"] is True
     # Monitors count from the left, like the screenshots: 1 is the main one, 0 the one to its left.
     assert first.kw["url"] == "http://127.0.0.1:8123/#freeze-3" and first.kw["screen"] is main and first.kw["fullscreen"]
+    assert first.kw["transparent"] is False
     assert first.calls == ["hide", ("load", "http://127.0.0.1:8123/#freeze-4"), "show", "destroy"]
-    assert second.kw["screen"] is left and second.kw["url"].endswith("#freeze-5")
+    assert second.kw["screen"] is left and second.kw["url"].endswith("#freeze-5") and second.calls == ["destroy"]
+    # A live overlay is a see-through window, so switching to it makes a new window.
+    assert third.kw["transparent"] is True and third.kw["url"].endswith("#freeze-6-live") and third.kw["screen"] is left
     assert fake.windows == []                       # quitting closes everything
     events = [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()]
-    assert events == ["shown", "hidden", "shown", "shown"]
+    assert events == ["shown", "hidden", "shown", "shown", "shown"]
+
+
+def test_word_meanings():
+    words = reading.meanings(reading.read("あの雰囲気を変えてあげる。ダーリン、先に挑む"))
+    by = {w["base"]: w for w in words}
+    assert "あの" not in by and by["変える"]["steps"] == ["て-form"]
+    assert by["雰囲気"]["head"] == [["雰囲気", "ふんいき"]] and "atmosphere" in by["雰囲気"]["gloss"]
+    assert by["あげる"]["head"] == [["あげる", None]]                    # written in kana, shown in kana
+    assert by["先"]["head"] == [["先", "さき"]]                          # the reading the tokenizer heard
+
+
+def test_translation_is_asked_once_per_line(monkeypatch):
+    calls = []
+    monkeypatch.setattr(ai, "ask", lambda prompt, schema: calls.append(prompt) or {"translation": "Let's change the mood."})
+    client = TestClient(app)
+    for _ in range(2):
+        assert client.post("/api/ai/translate", json={"text": "雰囲気を変えて"}).json() == {"translation": "Let's change the mood."}
+    assert len(calls) == 1 and "雰囲気を変えて" in calls[0]

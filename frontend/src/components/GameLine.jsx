@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api } from '../api.js';
 import { Sentence } from './Sentence.jsx';
 
-const SOURCE_LABEL = { clipboard: 'clipboard', hotkey: 'hotkey', watch: 'auto-watch', button: 'capture', overlay: 'pointed at' };
+const SOURCE_LABEL = { clipboard: 'clipboard', hotkey: 'hotkey', watch: 'auto-watch', button: 'capture' };
 const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 /** One captured line: its sentences, plus fixing an OCR mistake or removing it. */

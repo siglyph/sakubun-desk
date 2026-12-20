@@ -3,11 +3,14 @@ import { api } from '../api.js';
 import { Busy } from './Japanese.jsx';
 import { Sentence } from './Sentence.jsx';
 
-/** A captured screen with every piece of text it found outlined. Tap a box to read it (onHover: pointing at one too). */
-export function ScenePicture({ scene, selected, onSelect, onHover, fill = false }) {
+/**
+ * A captured screen with every piece of text it found outlined. Tap a box to read it (onHover: pointing at one
+ * too). Without `picture`, only the boxes are drawn: the overlay over the running game.
+ */
+export function ScenePicture({ scene, selected, onSelect, onHover, fill = false, picture = true }) {
   return (
-    <div className={'scene-pic' + (fill ? ' fill' : '')}>
-      <img src={scene.image} alt="The captured screen" draggable={false} />
+    <div className={'scene-pic' + (fill ? ' fill' : '') + (picture ? '' : ' bare')}>
+      {picture && <img src={scene.image} alt="The captured screen" draggable={false} />}
       {scene.blocks.map(b => b.status === 'empty' ? null : (
         <button key={b.id} className={`sbox ${b.status}${selected === b.id ? ' sel' : ''}`}
           style={{ left: b.x * 100 + '%', top: b.y * 100 + '%', width: b.w * 100 + '%', height: b.h * 100 + '%' }}

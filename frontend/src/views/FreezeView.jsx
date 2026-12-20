@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
 import { Busy } from '../components/Japanese.jsx';
-import { ScenePicture, SceneBlock, applySceneEvent } from '../components/SceneView.jsx';
-import { useEnglishMode, useExplain } from '../components/Sentence.jsx';
+import MeaningCard from '../components/MeaningCard.jsx';
+import { ScenePicture, applySceneEvent } from '../components/SceneView.jsx';
 import DictionaryPane from './DictionaryPane.jsx';
 import GrammarPane from './GrammarPane.jsx';
 
 const sceneFromHash = () => { const m = window.location.hash.match(/^#freeze-(\d+)/); return m ? Number(m[1]) : null; };
+const liveFromHash = () => /^#freeze-\d+-live/.test(window.location.hash);
 
 /**
  * Where the reading goes for a box (x, y, w, h as fractions of the screen): beside it where there is room,
@@ -31,27 +32,58 @@ function popupPlace(b, side) {
     : { left, width, bottom: (1 - b.y) * H + gap, maxHeight: Math.min(H * 0.78, b.y * H - 2 * gap) };
 }
 
+/** A box's text corrected by hand (OCR misread it), from the pinned card. */
+function FixText({ scene, block, onDone }) {
+  const [draft, setDraft] = useState(block.text);
+  const [error, setError] = useState('');
+  const save = async () => {
+    try { await api.patch(`/api/game/scenes/${scene.id}/blocks/${block.id}`, { text: draft }); onDone(); }
+    catch (e) { setError(e.message); }
+  };
+  return (
+    <div className="sent">
+      <textarea className="lineedit" lang="ja" aria-label="Correct the text" autoComplete="off" spellCheck={false} rows={2} autoFocus
+        value={draft} onChange={e => setDraft(e.target.value)} />
+      <div className="row"><button className="btn primary" onClick={save} disabled={!draft.trim()}>Save</button>
+        <button className="btn" onClick={onDone}>Cancel</button>{error && <span className="muted">{error}</span>}</div>
+    </div>
+  );
+}
+
+/** What the popup says for a box: its meaning, or that it's still being read or couldn't be. */
+function BoxReading({ scene, block, english, pinned, onWord, onGrammar }) {
+  const [fixing, setFixing] = useState(false);
+  useEffect(() => setFixing(false), [block.id, scene.id]);
+  if (fixing) return <FixText scene={scene} block={block} onDone={() => setFixing(false)} />;
+  if (block.status === 'reading') return <Busy label="Reading this text…" />;
+  const fix = pinned && <div className="row tiny muted"><span className="grow" /><button className="link" onClick={() => setFixing(true)}>Fix text</button></div>;
+  if (block.status === 'failed') return <div className="muted">This text couldn’t be read{block.error ? ` (${block.error})` : ''}.{fix}</div>;
+  return <MeaningCard block={block} english={english} onWord={onWord} onGrammar={onGrammar}>{fix}</MeaningCard>;
+}
+
 /**
- * The frozen frame shown over the game (opened full screen by the freeze-frame window on the gaming PC
- * at #freeze-<scene id>). It looks like the game at the moment the hotkey was pressed, with the text
- * outlined: hover a box to read it, click to keep it open, Esc to go back to the game.
+ * The overlay over the game (opened full screen by the overlay window on the gaming PC at #freeze-<scene id>,
+ * or #freeze-<scene id>-live for the see-through kind). Every piece of text found on the screen is outlined,
+ * over the running game (dimmed) or over the captured picture: point at a box to see what it means, click it to
+ * keep it open and look words up, R to look for text again, Esc to go back to the game.
  */
 export default function FreezeView() {
   const [sceneId, setSceneId] = useState(sceneFromHash);
+  const [live, setLive] = useState(liveFromHash);
   const [scenes, setScenes] = useState([]);
   const [hovered, setHovered] = useState(null);
   const [pinned, setPinned] = useState(null);
   const [lookup, setLookup] = useState(null);        // { word } or { grammar }: the side panel
+  const [english, setEnglish] = useState(false);     // the card's English, as set in Scene settings
   const [error, setError] = useState('');
   const [hint, setHint] = useState(true);
-  const [englishMode] = useEnglishMode();
+  const [rescanning, setRescanning] = useState(false);
   const scene = scenes.find(s => s.id === sceneId);
-  const explainer = useExplain(() => (scene ? scene.blocks.filter(b => b.status === 'done').map(b => b.text).join('\n') : ''));
   const state = useRef({});
-  state.current = { pinned, lookup };
+  state.current = { pinned, lookup, rescanning };
 
   useEffect(() => {
-    const onHash = () => { setSceneId(sceneFromHash()); setHovered(null); setPinned(null); setLookup(null); setHint(true); };
+    const onHash = () => { setSceneId(sceneFromHash()); setLive(liveFromHash()); setHovered(null); setPinned(null); setLookup(null); setHint(true); };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -60,43 +92,56 @@ export default function FreezeView() {
     setError('');
     api.get(`/api/game/scenes/${sceneId}`).then(r => setScenes(ss => applySceneEvent(ss, { type: 'scene', scene: r.scene })))
       .catch(e => setError(e.message));
-    const t = setTimeout(() => setHint(false), 4000);
+    const t = setTimeout(() => setHint(false), 5000);
     return () => clearTimeout(t);
   }, [sceneId]);
   useEffect(() => {
+    api.get('/api/game/status').then(s => setEnglish(!!s.scene?.english)).catch(() => {});
     const feed = new EventSource('/api/game/stream');
-    feed.onmessage = e => setScenes(ss => applySceneEvent(ss, JSON.parse(e.data)));
+    feed.onmessage = e => {
+      const ev = JSON.parse(e.data);
+      if (ev.type === 'status') setEnglish(!!ev.status.scene?.english);
+      else setScenes(ss => applySceneEvent(ss, ev));
+    };
     return () => feed.close();
   }, []);
   useEffect(() => {
     const onKey = e => {
-      if (e.key !== 'Escape') return;
-      const { pinned: p, lookup: l } = state.current;
-      if (l) setLookup(null);
-      else if (p) setPinned(null);
-      else api.post('/api/game/freeze/close', {}).catch(() => {});
+      if (e.target.closest?.('textarea, input')) return;          // typing a correction
+      const { pinned: p, lookup: l, rescanning: busy } = state.current;
+      if (e.key === 'Escape') {
+        if (l) setLookup(null);
+        else if (p) setPinned(null);
+        else api.post('/api/game/freeze/close', {}).catch(() => {});
+      } else if ((e.key === 'r' || e.key === 'R') && !e.ctrlKey && !e.altKey && !e.metaKey && !busy) {
+        // The overlay hides for a moment, the screen is captured again and the new scene comes up here.
+        setRescanning(true);
+        api.post('/api/game/freeze/rescan', {}).catch(err => setError(err.message)).finally(() => setRescanning(false));
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  if (error) return <div className="freeze"><div className="fhint">{error} Press Esc to go back to the game.</div></div>;
-  if (!scene) return <div className="freeze"><div className="fhint"><Busy label="Loading…" /></div></div>;
+  const cls = 'freeze' + (live ? ' live' : '');
+  if (error) return <div className={cls}><div className="fhint">{error} Press Esc to go back to the game.</div></div>;
+  if (!scene) return <div className={cls}><div className="fhint"><Busy label="Finding text…" /></div></div>;
   const shownId = pinned ?? hovered;
   const block = scene.blocks.find(b => b.id === shownId);
   // Put the reading beside the box, on whichever side has room, and clear of the look-up panel when it is open.
   const pos = block ? popupPlace(block, lookup ? Math.min(440, window.innerWidth * 0.4) : 0) : null;
+  const found = scene.blocks.filter(b => b.status !== 'empty').length;
 
   return (
-    <div className="freeze" onMouseLeave={() => setHovered(null)}>
-      <ScenePicture scene={scene} fill selected={shownId}
+    <div className={cls} onMouseLeave={() => setHovered(null)}>
+      <ScenePicture scene={scene} fill picture={!live} selected={shownId}
         onHover={id => (pinned === null ? setHovered(id) : undefined)} onSelect={id => { setPinned(id); setHovered(id); }} />
       <div className="fclick" onClick={() => setPinned(null)} hidden={pinned === null} />
       {block && (
         <div className={'fpop' + (pinned !== null ? ' pinned' : '')} style={pos} onClick={() => setPinned(block.id)} onMouseEnter={() => setHovered(block.id)}>
-          <SceneBlock key={`${scene.id}:${block.id}`} scene={scene} block={block} englishMode={englishMode} explainer={explainer}
-            onPick={item => { setPinned(block.id); setLookup({ word: item }); }}
-            onOpenGrammar={id => { setPinned(block.id); setLookup({ grammar: { id } }); }} />
+          <BoxReading scene={scene} block={block} english={english} pinned={pinned !== null}
+            onWord={item => { setPinned(block.id); setLookup({ word: item }); }}
+            onGrammar={id => { setPinned(block.id); setLookup({ grammar: { id } }); }} />
         </div>
       )}
       {lookup && (
@@ -108,7 +153,10 @@ export default function FreezeView() {
           {lookup.word ? <DictionaryPane lookup={lookup} onOpenGrammar={id => setLookup({ grammar: { id } })} /> : <GrammarPane openRequest={lookup.grammar} />}
         </aside>
       )}
-      {hint && <div className="fhint">Hover any outlined text to read it, click to keep it open. Esc goes back to the game.</div>}
+      {rescanning ? <div className="fhint"><Busy label="Looking for text again…" /></div>
+        : (hint || found === 0) && <div className="fhint">
+          {found === 0 ? 'No Japanese text found on the screen. ' : 'Point at any outlined text to see what it means; click to keep it open. '}
+          R looks again · Esc goes back to the game</div>}
     </div>
   );
 }

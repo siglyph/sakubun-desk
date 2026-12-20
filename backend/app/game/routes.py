@@ -7,6 +7,8 @@ import json
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import Response, StreamingResponse
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from .. import config
@@ -30,7 +32,6 @@ class SourcesIn(BaseModel):
     hotkey: bool | None = None
     watch: bool | None = None
     scene: bool | None = None             # the Scene hotkey
-    overlay: bool | None = None           # the overlay hotkey
 
 
 class RegionIn(BaseModel):
@@ -58,19 +59,12 @@ class SceneIn(BaseModel):
     freeze: bool = False                  # also show the frozen frame over the game on the PC
 
 
-class OverlayIn(BaseModel):
-    on: bool
-
-
-class OverlaySettingsIn(BaseModel):
-    hotkey: str | None = Field(default=None, max_length=40)
-    english: bool | None = None           # also translate each line with the AI
-
-
 class SceneSettingsIn(BaseModel):
     hotkey: str | None = Field(default=None, max_length=40)
     freeze: bool | None = None
     monitor: int | None = Field(default=None, ge=0, le=16)      # 0: the Visual novel region's monitor
+    background: Literal["live", "snapshot"] | None = None       # behind the overlay: the running game, or the picture
+    english: bool | None = None                                 # also translate each line on the overlay's card
 
 
 @router.get("/status")
@@ -153,9 +147,8 @@ def delete_line(line_id: int):
 
 
 @on.delete("/lines")
-def clear_lines(only: str = "", keep: str = ""):
-    """Clear the lines: all of them, `only` one source's (the overlay's), or all but one source's."""
-    hub.clear(only, keep)
+def clear_lines():
+    hub.clear()
     return {"ok": True}
 
 
@@ -210,36 +203,22 @@ def clear_scenes():
 
 @on.post("/scene-settings")
 def scene_settings(body: SceneSettingsIn):
-    hub.set_scene_settings(body.hotkey, body.freeze, body.monitor)
+    hub.set_scene_settings(body.hotkey, body.freeze, body.monitor, body.background, body.english)
     return hub.status()
 
 
 @on.post("/freeze/close")
 def close_freeze():
-    """Close the frozen frame over the game (Esc in the frozen frame calls this)."""
+    """Close the overlay over the game (Esc in the overlay calls this)."""
     if hub.scenes.freezer:
         hub.scenes.freezer.hide()
     return {"ok": True}
 
 
-# ---- the live overlay ----
-@on.post("/overlay")
-def set_overlay(body: OverlayIn):
-    """Turn the overlay on the gaming PC on or off (the overlay hotkey does the same)."""
-    hub.overlay.set_active(body.on)
-    return hub.status()
-
-
-@on.post("/overlay-settings")
-def overlay_settings(body: OverlaySettingsIn):
-    hub.set_overlay_settings(body.hotkey, body.english)
-    return hub.status()
-
-
-@on.get("/overlay/card")
-def overlay_card():
-    """What the overlay's card is showing (the card page asks when it opens)."""
-    return {"card": hub.overlay.card()}
+@on.post("/freeze/rescan")
+def rescan():
+    """Find the text on the screen again with the overlay open (R in the overlay): the game may have moved on."""
+    return {"scene": hub.scenes.rescan()}
 
 
 @on.get("/stream")

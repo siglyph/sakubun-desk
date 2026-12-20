@@ -4,17 +4,12 @@ import { LineFeed } from '../components/GameLine.jsx';
 import { Busy } from '../components/Japanese.jsx';
 import RegionPicker from '../components/RegionPicker.jsx';
 import { applySceneEvent } from '../components/SceneView.jsx';
-import OverlayPanel from './OverlayPanel.jsx';
 import ScenePanel from './ScenePanel.jsx';
 import { EnglishModeControl, useEnglishMode, useExplain } from '../components/Sentence.jsx';
 
 const SOURCES = [['clipboard', 'Clipboard'], ['hotkey', 'Hotkey'], ['watch', 'Auto-watch']];
-// Visual novel: text that stays in one dialogue box. Scene: text anywhere on the screen, captured.
-// Overlay: point at text in the running game.
-const MODES = [['novel', 'Visual novel'], ['scene', 'Scene'], ['overlay', 'Overlay']];
-
-/** Apply a clear-lines event: everything, only one source's lines, or all but one source's. */
-const cleared = (lines, ev) => lines.filter(l => (ev.only ? l.source !== ev.only : ev.keep ? l.source === ev.keep : false));
+// Visual novel: text that stays in one dialogue box. Scene: text anywhere on the screen (and the overlay).
+const MODES = [['novel', 'Visual novel'], ['scene', 'Scene']];
 
 function SetupNote({ status }) {
   if (!status.enabled) {
@@ -38,7 +33,7 @@ export default function GameView({ onLookup, onOpenGrammar }) {
   const [status, setStatus] = useState(null);
   const [lines, setLines] = useState([]);            // newest first
   const [scenes, setScenes] = useState([]);          // newest first
-  const [mode, setMode] = useState(() => store.get('playmode', 'novel'));
+  const [mode, setMode] = useState(() => (store.get('playmode', 'novel') === 'scene' ? 'scene' : 'novel'));
   const [live, setLive] = useState(false);
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -66,7 +61,7 @@ export default function GameView({ onLookup, onOpenGrammar }) {
       if (ev.type === 'line') setLines(ls => [ev.line, ...ls.filter(l => l.id !== ev.line.id)]);
       else if (ev.type === 'update') setLines(ls => ls.map(l => (l.id === ev.line.id ? ev.line : l)));
       else if (ev.type === 'delete') setLines(ls => ls.filter(l => l.id !== ev.id));
-      else if (ev.type === 'clear') setLines(ls => cleared(ls, ev));
+      else if (ev.type === 'clear') setLines([]);
       else if (ev.type === 'status') setStatus(ev.status);
       else if (ev.type.startsWith('scene')) setScenes(ss => applySceneEvent(ss, ev));
     };
@@ -107,14 +102,6 @@ export default function GameView({ onLookup, onOpenGrammar }) {
       </section>
     );
   }
-  if (mode === 'overlay') {
-    return (
-      <section className="view" aria-label="Play">
-        {modeBar}
-        <OverlayPanel status={status} onStatus={setStatus} lines={lines.filter(l => l.source === 'overlay')} live={live} lineProps={lineProps} />
-      </section>
-    );
-  }
 
   return (
     <section className="view" aria-label="Play">
@@ -139,9 +126,9 @@ export default function GameView({ onLookup, onOpenGrammar }) {
       {busy && <Busy label="Reading the screen…" />}
       {note && <div className="muted">{note}</div>}
 
-      <LineFeed lines={lines.filter(l => l.source !== 'overlay')} lineProps={lineProps}
+      <LineFeed lines={lines} lineProps={lineProps}
         empty="No lines yet. Press the hotkey in your game, tap Capture, or copy a line with a text hooker, and it appears here on every device that has this page open."
-        onClear={() => api.delete('/api/game/lines?keep=overlay').catch(() => {})} />
+        onClear={() => api.delete('/api/game/lines').catch(() => {})} />
     </section>
   );
 }

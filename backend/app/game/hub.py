@@ -13,22 +13,20 @@ from .. import analyzer, config, reading
 from . import GameError, capture, clipboard, hotkey, store
 from .freeze import FreezeWindow
 from .ocr import MangaOcrEngine
-from .overlay import Overlay
-from .overlay_window import OverlayWindow
 from .scene import Scenes
 from .watch import Watcher
 
 MAX_LINES = 300
 MAX_TEXT = 2000
-SOURCES = ("clipboard", "hotkey", "watch", "scene", "overlay")     # "scene" and "overlay" are those modes' hotkeys
-HOTKEYS = {"hotkey": "Visual novel capture", "scene_hotkey": "Scene", "overlay_hotkey": "overlay"}
+SOURCES = ("clipboard", "hotkey", "watch", "scene")     # "scene" is the Scene hotkey (it opens the overlay)
+HOTKEYS = {"hotkey": "Visual novel capture", "scene_hotkey": "Scene"}
+BACKGROUNDS = ("live", "snapshot")   # behind the overlay: the running game, dimmed, or the captured picture
 
 
 class Hub:
     """One per server. `screen`, `engine`, `read_clipboard`, `finder` and `freezer` can be swapped out in tests."""
 
-    def __init__(self, screen=None, engine=None, read_clipboard=None, settings_path=store.PATH, finder=None, freezer=None,
-                 overlay_window=None, pointer=None, background=True):
+    def __init__(self, screen=None, engine=None, read_clipboard=None, settings_path=store.PATH, finder=None, freezer=None):
         self.screen = screen or capture.ScreenSource()
         self.engine = engine or MangaOcrEngine()
         self.read_clipboard = read_clipboard or clipboard.default_reader()
@@ -46,8 +44,6 @@ class Hub:
         self._skipped = ""                        # why the last add_line returned nothing
         self.running = False
         self.scenes = Scenes(self, finder=finder, freezer=freezer if freezer is not None else FreezeWindow(config.PORT))
-        self.overlay = Overlay(self, self.scenes.finder, overlay_window if overlay_window is not None else OverlayWindow(config.PORT),
-                               pointer=pointer, background=background)
 
     # ---- live feed ----
     def bind_loop(self, loop: asyncio.AbstractEventLoop) -> None:
@@ -97,14 +93,6 @@ class Hub:
             last = self.lines[-1] if self.lines else None
             # The watcher re-reads whatever is on screen when it starts or the picture flickers, so it
             # also skips a line it would be repeating from a few lines back.
-            if source == "overlay":
-                # Pointing at a line again moves it back to the top instead of adding it twice.
-                again = next((l for l in reversed(self.lines) if l["source"] == "overlay" and l["text"] == text), None)
-                if again is not None and again is last:
-                    return None                   # already the newest line
-                if again is not None:
-                    self.lines.remove(again)
-                    self._publish({"type": "delete", "id": again["id"]})
             recent = [l["text"] for l in list(self.lines)[-(4 if source == "watch" else 1):]]
             if text in recent:
                 self._skipped = "That is the same line as the last capture."
@@ -141,12 +129,10 @@ class Hub:
             self.lines = deque(kept, maxlen=MAX_LINES)
         self._publish({"type": "delete", "id": line_id})
 
-    def clear(self, only: str = "", keep: str = "") -> None:
-        """Remove every line, or only the lines from one source, or all but one source's."""
+    def clear(self) -> None:
         with self._lock:
-            kept = [l for l in self.lines if (only and l["source"] != only) or (keep and l["source"] == keep)]
-            self.lines = deque(kept, maxlen=MAX_LINES)
-        self._publish({"type": "clear", "only": only, "keep": keep})
+            self.lines.clear()
+        self._publish({"type": "clear"})
 
     # ---- capture ----
     def region(self) -> dict | None:
@@ -243,12 +229,10 @@ class Hub:
         """Why a source cannot run here, or an empty string."""
         if name == "clipboard":
             return "" if self.read_clipboard else "the pyperclip package is not installed"
-        if name in ("hotkey", "scene", "overlay") and not hotkey.supported():
+        if name in ("hotkey", "scene") and not hotkey.supported():
             return "global hotkeys only work when the server runs on Windows"
         if name == "scene":
             return self.scenes.problem()
-        if name == "overlay":
-            return self.overlay.problem()
         return self.screen.available() or self.engine.available()
 
     def _stop(self, name: str) -> None:
@@ -266,13 +250,11 @@ class Hub:
             thread = Watcher(self._grab_region, self._watch_saw)
         elif name == "scene":
             thread = hotkey.Hotkey(self.settings["scene_hotkey"], self.scenes.hotkey_pressed)
-        elif name == "overlay":
-            thread = hotkey.Hotkey(self.settings["overlay_hotkey"], self.overlay.toggle)
         else:
             thread = hotkey.Hotkey(self.settings["hotkey"], self._hotkey_pressed)
         thread.start()
         self._threads[name] = thread
-        if name in ("hotkey", "scene", "overlay") and thread.wait_ready():
+        if name in ("hotkey", "scene") and thread.wait_ready():
             self.notice = thread.error
             self._threads.pop(name, None)
 
@@ -290,7 +272,6 @@ class Hub:
             self._stop(name)
         if self.scenes.freezer:
             self.scenes.freezer.stop()
-        self.overlay.stop()
 
     def _check_hotkey(self, combo: str, setting: str) -> str:
         """The combination, cleaned up, if it is valid and not used by another of the app's hotkeys."""
@@ -304,9 +285,12 @@ class Hub:
                 raise GameError("bad_hotkey", f"That's already the {label} hotkey. Pick a different one.")
         return combo
 
-    def set_scene_settings(self, hotkey_combo: str | None = None, freeze: bool | None = None, monitor: int | None = None) -> None:
+    def set_scene_settings(self, hotkey_combo: str | None = None, freeze: bool | None = None, monitor: int | None = None,
+                           background: str | None = None, english: bool | None = None) -> None:
         if hotkey_combo is not None:
             hotkey_combo = self._check_hotkey(hotkey_combo, "scene_hotkey")
+        if background is not None and background not in BACKGROUNDS:
+            raise GameError("bad_background", "The overlay's background is either live or snapshot.")
         with self._lock:
             if hotkey_combo is not None:
                 self.settings["scene_hotkey"] = hotkey_combo
@@ -314,6 +298,10 @@ class Hub:
                 self.settings["freeze"] = bool(freeze)
             if monitor is not None:
                 self.settings["scene_monitor"] = max(0, int(monitor))
+            if background is not None:
+                self.settings["scene_background"] = background
+            if english is not None:
+                self.settings["card_english"] = bool(english)
             store.save(self.settings, self._settings_path)
         if hotkey_combo is not None:
             self.notice = ""
@@ -331,20 +319,6 @@ class Hub:
         for name in changes:
             if name in SOURCES:
                 self._start(name)
-        self._publish({"type": "status", "status": self.status()})
-
-    def set_overlay_settings(self, hotkey_combo: str | None = None, english: bool | None = None) -> None:
-        if hotkey_combo is not None:
-            hotkey_combo = self._check_hotkey(hotkey_combo, "overlay_hotkey")
-        with self._lock:
-            if hotkey_combo is not None:
-                self.settings["overlay_hotkey"] = hotkey_combo
-            if english is not None:
-                self.settings["overlay_english"] = bool(english)
-            store.save(self.settings, self._settings_path)
-        if hotkey_combo is not None:
-            self.notice = ""
-            self._start("overlay")
         self._publish({"type": "status", "status": self.status()})
 
     def set_hotkey(self, combo: str) -> None:
@@ -403,7 +377,7 @@ class Hub:
             "scene": {"problem": self.scenes.problem(), "hotkey": self.settings["scene_hotkey"],
                       "freeze": bool(self.settings.get("freeze")), "monitor": int(self.settings.get("scene_monitor") or 0),
                       "freeze_problem": self.scenes.freezer.problem() if self.scenes.freezer else "freeze-frame is off",
-                      "finder": getattr(self.scenes.finder, "name", "finder")},
-            "overlay": {"problem": self.overlay.problem(), "hotkey": self.settings["overlay_hotkey"],
-                        "active": self.overlay.active, "english": bool(self.settings.get("overlay_english"))},
+                      "finder": getattr(self.scenes.finder, "name", "finder"),
+                      "background": self.settings.get("scene_background", "live"),
+                      "english": bool(self.settings.get("card_english"))},
         }

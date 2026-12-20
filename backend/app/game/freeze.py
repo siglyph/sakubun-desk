@@ -1,12 +1,16 @@
-"""Freeze-frame: show a captured scene over the game, full screen, with its text boxes outlined.
+"""The overlay: a captured scene shown over the game, full screen, with its text boxes outlined.
+
+Like Steam's overlay, it comes up on a hotkey and takes the mouse and keyboard until it is closed. Behind
+the boxes is either the running game, dimmed (a see-through window: "live"), or the captured picture
+("snapshot"), which needs no see-through window and so works wherever the window can be shown.
 
 The window is a small separate program (run as `python -m app.game.freeze <port>`) because window
 toolkits need the main thread, which the web server already has. It uses pywebview, which on Windows
 draws with the Edge WebView2 that comes with Windows 10 and 11, and it shows the app's own page at
-/#freeze-<scene id>. It is started in the background and kept hidden, so freezing is instant; the
-server tells it what to do with one JSON line per command on its standard input.
+/#freeze-<scene id> (with "-live" added for the see-through kind). It is started in the background and
+kept hidden, so the first overlay comes up quickly; the server tells it what to do with one JSON line
+per command on its standard input.
 
-The window only shows a picture of the screen, so it needs no transparency or click-through tricks.
 Exclusive-fullscreen games may minimize while it is up; borderless windowed works best.
 """
 from __future__ import annotations
@@ -71,7 +75,7 @@ class FreezeWindow:
             except OSError:
                 self._proc = None
 
-    def show(self, scene_id: int, screen_rank: int) -> None:
+    def show(self, scene_id: int, screen_rank: int, live: bool = False) -> None:
         self.visible = True
         self.start()
         if sys.platform == "win32" and self._proc:
@@ -79,7 +83,7 @@ class FreezeWindow:
             # server (it owns the hotkey), so it passes the right on to the window program.
             import ctypes
             ctypes.windll.user32.AllowSetForegroundWindow(self._proc.pid)
-        self._send({"cmd": "show", "scene": scene_id, "screen": screen_rank})
+        self._send({"cmd": "show", "scene": scene_id, "screen": screen_rank, "live": bool(live)})
 
     def hide(self) -> None:
         self.visible = False
@@ -119,7 +123,7 @@ def _refocus(hwnd) -> None:
 def main(port: int) -> None:
     import webview
 
-    state = {"window": None, "screen": None, "game": None}
+    state = {"window": None, "kind": None, "game": None}
     base = f"http://127.0.0.1:{port}/"
 
     def screen_for(rank: int):
@@ -136,18 +140,20 @@ def main(port: int) -> None:
             if action == "show":
                 state["game"] = _foreground()
                 screen = screen_for(int(cmd.get("screen", 0)))
-                url = f"{base}#freeze-{int(cmd['scene'])}"
+                live = bool(cmd.get("live"))
+                url = f"{base}#freeze-{int(cmd['scene'])}{'-live' if live else ''}"
+                kind = (screen.x, screen.y, screen.width, screen.height, live)
                 win = state["window"]
-                if win is None or state["screen"] != (screen.x, screen.y, screen.width, screen.height):
+                if win is None or state["kind"] != kind:
                     if win is not None:
                         win.destroy()
                     # Full screen on the game's monitor, above everything else. Full screen (rather than a window
-                    # sized to the monitor) covers the monitor exactly whatever its display scaling is.
+                    # sized to the monitor) covers the monitor exactly whatever its display scaling is. A live
+                    # overlay is see-through: the page draws only a dimming layer, the boxes and the cards.
                     win = webview.create_window("Sakubun Desk", url=url, screen=screen, fullscreen=True, frameless=True,
                                                 easy_drag=False, on_top=True, shadow=False, background_color="#000000",
-                                                focus=True)
-                    state["window"] = win
-                    state["screen"] = (screen.x, screen.y, screen.width, screen.height)
+                                                focus=True, transparent=live)
+                    state["window"], state["kind"] = win, kind
                 else:
                     win.load_url(url)
                     win.show()

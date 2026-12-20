@@ -52,8 +52,8 @@ export default function ScenePanel({ status, onStatus, scenes, live, onLookup, o
             onClick={() => call(() => api.post('/api/game/sources', { scene: !hotkeySource.on }))}>
             Hotkey{!hotkeySource.problem ? ` (${sc.hotkey})` : ''}</button>
           <button aria-pressed={sc.freeze && !sc.freeze_problem} disabled={!!sc.freeze_problem}
-            title={sc.freeze_problem ? `Unavailable: ${sc.freeze_problem}` : 'The hotkey also shows the frozen frame over the game'}
-            onClick={() => call(() => api.post('/api/game/scene-settings', { freeze: !sc.freeze }))}>Freeze-frame</button>
+            title={sc.freeze_problem ? `Unavailable: ${sc.freeze_problem}` : 'The hotkey also opens the overlay over the game'}
+            onClick={() => call(() => api.post('/api/game/scene-settings', { freeze: !sc.freeze }))}>Overlay</button>
         </div>
         <span className="grow" />
         <button className="btn" onClick={() => setSettings(v => !v)} aria-expanded={settings}>Settings</button>
@@ -76,7 +76,22 @@ export default function ScenePanel({ status, onStatus, scenes, live, onLookup, o
             <button className="btn" disabled={hotkey.trim() === sc.hotkey}
               onClick={() => call(() => api.post('/api/game/scene-settings', { hotkey }))}>Save hotkey</button>
           </div>
-          <p className="muted tiny">Pressing the scene hotkey in a game captures the screen{sc.freeze && !sc.freeze_problem ? ' and freezes it over the game: hover any outlined text to read it, then press Esc or the hotkey again to go back' : ''}. Every scene also appears here. Run games in borderless windowed mode.</p>
+          <div className="row">
+            <span className="tiny muted">Behind the overlay</span>
+            <div className="seg" role="group" aria-label="Behind the overlay">
+              <button aria-pressed={sc.background === 'live'} title="The game keeps running behind the overlay, dimmed"
+                onClick={() => call(() => api.post('/api/game/scene-settings', { background: 'live' }))}>Live game</button>
+              <button aria-pressed={sc.background === 'snapshot'} title="The screen as it was when you pressed the hotkey. Use this if the live overlay shows a black screen"
+                onClick={() => call(() => api.post('/api/game/scene-settings', { background: 'snapshot' }))}>Snapshot</button>
+            </div>
+            <div className="seg" role="group" aria-label="Card options">
+              <button aria-pressed={sc.english} title="Also translate each line on the overlay's card (one Claude request per new line)"
+                onClick={() => call(() => api.post('/api/game/scene-settings', { english: !sc.english }))}>English on card</button>
+            </div>
+          </div>
+          <p className="muted tiny">Pressing the scene hotkey in a game captures the screen{sc.freeze && !sc.freeze_problem
+            ? ` and opens the overlay over it, like Steam's: every piece of text is outlined, ${sc.background === 'live' ? 'with the game still running behind, dimmed' : 'over the picture of the screen'}. Point at any of it to see what it means, click to keep it open and look words up, press R to look for text again, and Esc or the hotkey to go back to the game`
+            : ''}. Every scene also appears here. Run games in borderless windowed mode. If the live overlay shows a black screen instead of your game, choose Snapshot.</p>
         </div>
       )}
       <div className="readbar">
@@ -87,7 +102,7 @@ export default function ScenePanel({ status, onStatus, scenes, live, onLookup, o
       {busy && <Busy label="Capturing the screen and finding text…" />}
       {(message || status.notice) && <div className="muted">{message || status.notice}</div>}
 
-      {!scene && <div className="empty">No scenes yet. Press {sc.hotkey} in your game or tap Capture scene. The whole screen is captured, every piece of text on it is outlined, and you can tap any of it to read it here, on this or any other device.</div>}
+      {!scene && <div className="empty">No scenes yet. Press {sc.hotkey} in your game to open the overlay, or tap Capture scene. The whole screen is captured, every piece of text on it is outlined, and you can tap any of it to read it here, on this or any other device.</div>}
       {scene && (
         <div className="scene">
           <ScenePicture scene={scene} selected={block?.id} onSelect={id => setSelectedBlock(id)} />

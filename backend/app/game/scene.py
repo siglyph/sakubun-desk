@@ -4,8 +4,8 @@ A hotkey or the Capture scene button screenshots a whole monitor. A text finder 
 detector, whose models ship inside its package) marks every line of text; lines that belong together,
 such as the two lines of one speech, are grouped into blocks; each block is then read with the same
 manga-ocr reader as Visual novel mode. The scene appears in the Play feed right away and its blocks
-fill in as they are read. On the gaming PC the scene can also be shown over the game as a frozen
-frame (see freeze.py).
+fill in as they are read. On the gaming PC the hotkey also opens the overlay (see freeze.py): the
+text outlined over the game, either over the running game (dimmed) or over the captured picture.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from . import GameError
 MAX_SCENES = 20
 FIND_SIDE = 2000          # screenshots are shrunk to this many pixels on the long side before finding text
 FEED_SIDE = 1920          # and to this for the picture shown in the app
+RESCAN_WAIT = 0.25        # seconds for the overlay to disappear from the screen before a rescan's screenshot
 
 
 class TextFinder:
@@ -139,7 +140,7 @@ class Scenes:
         public = self.public(scene)               # as captured, before any block is read
         self.hub._publish({"type": "scene", "scene": public})
         if freeze and self.freezer and not self.freezer.problem():
-            self.freezer.show(scene["id"], self._monitor_rank(monitor))
+            self.freezer.show(scene["id"], self._monitor_rank(monitor), live=self.hub.settings.get("scene_background") != "snapshot")
         threading.Thread(target=self._read_blocks, args=(scene, shot), daemon=True, name="scene-read").start()
         return public
 
@@ -181,7 +182,8 @@ class Scenes:
                 block.update(status="failed", text="", error=f"{type(e).__name__}: {e}")
             else:
                 if len(analyzer.JP_RE.findall(text)) >= 1:
-                    block.update(status="done", text=text, sentences=reading.read(text))
+                    sentences = reading.read(text)
+                    block.update(status="done", text=text, sentences=sentences, words=reading.meanings(sentences))
                 else:
                     block.update(status="empty", text=text)
             self.hub._publish({"type": "scene_block", "scene": scene["id"], "block": self._public_block(block)})
@@ -195,8 +197,15 @@ class Scenes:
         order = sorted(mons, key=lambda m: (m.get("left", m["id"]), m.get("top", 0)))
         return next((i for i, m in enumerate(order) if m["id"] == monitor), max(0, monitor - 1))
 
+    def rescan(self) -> dict:
+        """Capture again with the overlay open: hide it for a moment so the screenshot shows the game, not the overlay."""
+        if self.freezer and self.freezer.visible:
+            self.freezer.hide()
+            time.sleep(RESCAN_WAIT)
+        return self.capture("hotkey", freeze=True)
+
     def hotkey_pressed(self) -> None:
-        """The scene hotkey: close the frozen frame if it's showing, otherwise capture (and freeze)."""
+        """The scene hotkey: close the overlay if it's showing, otherwise capture (and open the overlay)."""
         if self.freezer and self.freezer.visible:
             self.freezer.hide()
             return
@@ -229,7 +238,8 @@ class Scenes:
         text = self.hub._clean(text)
         if not text:
             raise GameError("empty", "The text can’t be empty.")
-        block.update(status="done", text=text, sentences=reading.read(text), edited=True)
+        sentences = reading.read(text)
+        block.update(status="done", text=text, sentences=sentences, words=reading.meanings(sentences), edited=True)
         public = self._public_block(block)
         self.hub._publish({"type": "scene_block", "scene": scene_id, "block": public})
         return public
