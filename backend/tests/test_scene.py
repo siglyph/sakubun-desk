@@ -125,8 +125,9 @@ def test_scene_is_found_grouped_and_read(hub):
     done = wait_read(hub, scene["id"])
     assert [b["status"] for b in done["blocks"]] == ["done", "done", "empty", "done"]     # "５００" has no Japanese
     assert done["blocks"][0]["sentences"][0]["items"] and 0.2 < done["blocks"][0]["x"] < 0.3
-    # Each box also has its words' meanings, for the overlay's card.
-    assert [w["base"] for w in done["blocks"][0]["words"]][:3] == ["ダーリン", "地獄", "酒"]
+    # Each word also has its meaning, for the overlay's card (shown when the word is clicked).
+    words = [i for s in done["blocks"][0]["sentences"] for i in s["items"] if i["t"] == "w"]
+    assert words[0]["s"] == "ダーリン" and words[0]["gloss"] == "darling"
     assert hub.scenes.picture(scene["id"])[:2] == b"\xff\xd8"                          # a JPEG for the app
 
 
@@ -163,8 +164,9 @@ def test_live_game_behind_the_overlay(hub):
         url = f"/api/game/scenes/{scene['id']}/live?w=1000"
         assert client.get(url).status_code == 410                         # the overlay isn't open
         hub.scenes.freezer.visible = True
+        hub.scenes.freezer.exclude_error = 87
         r = client.get(url)                                               # open, but in its own screenshots
-        assert r.status_code == 409 and r.json()["code"] == "live_unavailable"
+        assert r.status_code == 409 and r.json()["code"] == "live_unavailable" and "(error 87)" in r.json()["message"]
         hub.scenes.freezer.excluded = True
         r = client.get(url)
         assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
@@ -226,9 +228,9 @@ def test_scene_routes(hub):
         assert fixed["status"] == "done" and fixed["edited"] and fixed["sentences"]
         assert len(client.get("/api/game/scenes").json()["scenes"]) == 1
         assert client.post("/api/game/scene-settings", json={"hotkey": "ctrl+alt+k", "freeze": False}).json()["scene"]["hotkey"] == "ctrl+alt+k"
-        assert status["background"] == "live" and status["english"] is False
-        r = client.post("/api/game/scene-settings", json={"background": "snapshot", "english": True}).json()["scene"]
-        assert r["background"] == "snapshot" and r["english"] is True
+        assert status["background"] == "live"
+        r = client.post("/api/game/scene-settings", json={"background": "snapshot"}).json()["scene"]
+        assert r["background"] == "snapshot"
         assert client.post("/api/game/scene-settings", json={"background": "blurry"}).status_code == 422
         # The Scene hotkey can be switched off from the app.
         assert client.post("/api/game/sources", json={"scene": False}).json()["sources"]["scene"]["on"] is False
@@ -288,7 +290,7 @@ def test_freeze_window_program_follows_commands(monkeypatch, capsys):
                 {"cmd": "show", "scene": 5, "screen": 0}, {"cmd": "show", "scene": 6, "screen": 0, "live": True},
                 {"cmd": "quit"}]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(c) + "\n" for c in commands)))
-    freeze.main(8123, exclude=lambda w: True, watch=False)
+    freeze.main(8123, exclude=lambda w: (True, 0), watch=False)
     for w in made[1:]:
         for fn in w.events.shown.handlers:
             fn()                                  # pywebview: the window is up; it leaves itself out of screenshots
@@ -304,25 +306,17 @@ def test_freeze_window_program_follows_commands(monkeypatch, capsys):
     assert fake.windows == []                       # quitting closes everything
     events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
     assert [e["event"] for e in events] == ["shown", "hidden", "shown", "shown", "shown", "excluded", "excluded"]
-    assert events[-1] == {"event": "excluded", "ok": True}
+    assert events[-1] == {"event": "excluded", "ok": True, "error": 0}
 
 
-def test_word_meanings():
-    words = reading.meanings(reading.read("あの雰囲気を変えてあげる。ダーリン、先に挑む"))
-    by = {w["base"]: w for w in words}
-    assert "あの" not in by and by["変える"]["steps"] == ["て-form"]
-    assert by["雰囲気"]["head"] == [["雰囲気", "ふんいき"]] and "atmosphere" in by["雰囲気"]["gloss"]
+def test_every_word_carries_its_meaning():
+    items = [i for s in reading.with_meanings(reading.read("あの雰囲気を変えてあげる。先に挑む")) for i in s["items"] if i["t"] == "w"]
+    by = {i["s"]: i for i in items}
+    assert "atmosphere" in by["雰囲気"]["gloss"] and by["雰囲気"]["head"] == [["雰囲気", "ふんいき"]]
+    assert by["変えて"]["head"] == [["変", "か"], ["える", None]] and by["変えて"]["gloss"].startswith("to change")
     assert by["あげる"]["head"] == [["あげる", None]]                    # written in kana, shown in kana
     assert by["先"]["head"] == [["先", "さき"]]                          # the reading the tokenizer heard
-
-
-def test_translation_is_asked_once_per_line(monkeypatch):
-    calls = []
-    monkeypatch.setattr(ai, "ask", lambda prompt, schema: calls.append(prompt) or {"translation": "Let's change the mood."})
-    client = TestClient(app)
-    for _ in range(2):
-        assert client.post("/api/ai/translate", json={"text": "雰囲気を変えて"}).json() == {"translation": "Let's change the mood."}
-    assert len(calls) == 1 and "雰囲気を変えて" in calls[0]
+    assert by["を"]["gloss"] and by["あの"]["gloss"]                    # particles and common words too
 
 
 def test_window_program_quits_when_its_server_is_gone():
@@ -366,7 +360,7 @@ def test_dark_live_frames_fall_back_to_the_snapshot(hub):
     from app.game import GameError
     with pytest.raises(GameError) as e:
         hub.scenes.live_frame(scene["id"], 800)
-    assert e.value.code == "live_blocked" and e.value.status == 409
+    assert e.value.code == "live_blocked" and e.value.status == 409 and "brightness 12" in e.value.message
     assert "_light" not in scene
 
 
@@ -376,3 +370,5 @@ def test_window_handle_learns_whether_it_is_left_out_of_screenshots():
     proc = types.SimpleNamespace(stdout=['{"event": "shown"}\n', 'not json\n', '{"event": "excluded", "ok": true}\n'])
     w._listen(proc)
     assert w.excluded is True and w.visible is False       # the program ended, so the window is gone
+    w._listen(types.SimpleNamespace(stdout=['{"event": "excluded", "ok": false, "error": 5}\n']))
+    assert w.excluded is False and w.exclude_error == 5

@@ -113,19 +113,6 @@ Translate each sentence into English faithfully to what is WRITTEN, not to what 
             "gap": r.get("gap", "").strip()}
 
 
-TRANSLATE_SCHEMA = _obj({"translation": _S})
-
-
-def translate(text: str) -> dict:
-    """A quick, natural English translation of a line from a game (the overlay's card)."""
-    prompt = f"""Translate this line from a Japanese video game into natural English. It was read off the screen by OCR, so if a character is plainly misread, translate what was meant.
-
-Line: {text}
-
-- "translation": the English, nothing else."""
-    return ask(prompt, TRANSLATE_SCHEMA)
-
-
 EXPLAIN_SCHEMA = _obj({
     "translation": _S,
     "literal": _S,

@@ -173,13 +173,13 @@ Things to know:
 
 ### The overlay (Windows gaming PC)
 
-On the gaming PC the Scene hotkey also opens an overlay over the game, like Steam's: press `Ctrl+Shift+K` and every piece of text on the screen is outlined, with the game still running behind it, dimmed. Point at any of it to see what it means in a card:
+On the gaming PC the Scene hotkey also opens an overlay over the game, like Steam's: press `Ctrl+Shift+K` and every piece of text on the screen is outlined. Point at any of it to see a card with the text in Japanese only: the words with furigana, coloured by part of speech like everywhere else in the app, and the grammar patterns in it. No English appears until you ask:
 
-- the line with furigana (and, with "English on card" switched on in Scene settings, a translation by Claude, one request per new line);
-- each word's meaning from the dictionary, with how it was conjugated (causative, て-form, …);
-- the grammar patterns in it.
+- click a word to see what it means, its dictionary form and how it was conjugated ("Dictionary" opens its full entry);
+- click a pattern to see what it means ("Grammar entry" opens it);
+- press "Translate & explain" to have Claude translate the text and explain each sentence (its chunks, the grammar in it, and notes).
 
-Click a box to keep its card open, then click a word for its full dictionary entry or a pattern for its grammar entry. "Fix text" on an open card corrects a misread. Press `R` to look for text again (the game may have moved on: the boxes are from the moment you pressed the hotkey), and `Esc` or the hotkey to go back to the game. While the overlay is open it has the mouse and keyboard, as Steam's does; nothing appears unless you ask for it. Each overlay also saves the scene to the Play feed, so your phone or second monitor gets it too.
+Clicking anywhere on a card keeps it open. "Fix text" on an open card corrects a misread. Press `R` to look for text again (the game may have moved on: the boxes are from the moment you pressed the hotkey), and `Esc` or the hotkey to go back to the game. While the overlay is open it has the mouse and keyboard, as Steam's does; nothing appears unless you ask for it. Each overlay also saves the scene to the Play feed, so your phone or second monitor gets it too.
 
 **Behind the overlay** (Scene settings): *Live game* shows the game still running behind the boxes, dimmed. The overlay window leaves itself out of screenshots (a Windows 10 2004+ feature), so the app keeps taking screenshots of the monitor, about ten a second, which show the game underneath; it looks a little choppier than the game itself. (A see-through window was tried first and came out black on a real PC.) If Windows won't leave the window out of screenshots, the overlay says so and shows the snapshot instead. *Snapshot* always shows the screen as it was when you pressed the hotkey, and uses no processor time while the overlay is open.
 

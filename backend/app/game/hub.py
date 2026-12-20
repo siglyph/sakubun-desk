@@ -287,7 +287,7 @@ class Hub:
         return combo
 
     def set_scene_settings(self, hotkey_combo: str | None = None, freeze: bool | None = None, monitor: int | None = None,
-                           background: str | None = None, english: bool | None = None) -> None:
+                           background: str | None = None) -> None:
         if hotkey_combo is not None:
             hotkey_combo = self._check_hotkey(hotkey_combo, "scene_hotkey")
         if background is not None and background not in BACKGROUNDS:
@@ -301,8 +301,6 @@ class Hub:
                 self.settings["scene_monitor"] = max(0, int(monitor))
             if background is not None:
                 self.settings["scene_background"] = background
-            if english is not None:
-                self.settings["card_english"] = bool(english)
             store.save(self.settings, self._settings_path)
         if hotkey_combo is not None:
             self.notice = ""
@@ -379,6 +377,5 @@ class Hub:
                       "freeze": bool(self.settings.get("freeze")), "monitor": int(self.settings.get("scene_monitor") or 0),
                       "freeze_problem": self.scenes.freezer.problem() if self.scenes.freezer else "freeze-frame is off",
                       "finder": getattr(self.scenes.finder, "name", "finder"),
-                      "background": self.settings.get("scene_background", "live"),
-                      "english": bool(self.settings.get("card_english"))},
+                      "background": self.settings.get("scene_background", "live")},
         }

@@ -216,22 +216,14 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-si
 
 /* ---------- the meaning card: a piece of text at a glance (the overlay's popup) ---------- */
 .mcard { display: grid; gap: 10px }
-.mline { font-family: var(--font-jp); font-size: 1.3rem; line-height: 2.1 }
+.mline { font-family: var(--font-jp); font-size: 1.35rem; line-height: 2.2 }
 .mline rt { font-size: .5em }
-.men { font-size: .95rem; line-height: 1.45 }
-.mwords { list-style: none; margin: 0; padding: 8px 0 0; border-top: 1px solid var(--line); display: grid; gap: 4px }
-.mwords li { display: grid; grid-template-columns: minmax(5.5em, auto) 1fr; gap: 10px; align-items: baseline; font-size: .9rem; line-height: 1.35 }
-.mw { font-family: var(--font-jp); font-size: 1.05rem; white-space: nowrap; text-align: left; padding: 0; border: 0; background: none; color: inherit; cursor: pointer }
-.mw:hover:not(:disabled) { color: var(--accent) }
-.mw:disabled { cursor: default }
-.mw rt { font-size: .55em }
-.msteps { color: var(--ink-2) }
-.mpats { display: flex; flex-wrap: wrap; gap: 6px; border-top: 1px solid var(--line); padding-top: 8px }
-.mpat { font-family: var(--font-jp); font-size: .9rem; border: 1px solid var(--line); border-radius: 999px; padding: 1px 10px; background: none;
-  color: inherit; text-align: left; cursor: pointer }
-.mpat:hover:not(:disabled) { border-color: var(--accent) }
-.mpat:disabled { cursor: default }
-.mpat small { font-family: var(--font-ui); color: var(--ink-2); font-size: .78rem }
+.mcard .chip.on { border-color: var(--accent); color: var(--accent) }
+.mdetail { display: grid; gap: 3px; border-left: 3px solid var(--accent); background: var(--accent-soft); border-radius: 0 8px 8px 0;
+  padding: 8px 12px; font-size: .93rem; line-height: 1.4 }
+.mhead { font-family: var(--font-jp); font-size: 1.1rem }
+.mhead rt { font-size: .55em }
+.mexplain { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px }
 
 /* ---------- drawer: dictionary, grammar, display ---------- */
 .scrim { position: fixed; inset: 0; background: rgb(0 0 0 / .32); z-index: 30 }

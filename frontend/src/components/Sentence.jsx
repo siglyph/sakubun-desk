@@ -59,6 +59,32 @@ export function useExplain(getContext) {
   return { ai, explain, explainAll, stop: key => controllers.current[key]?.abort() };
 }
 
+/** Claude's explanation of a sentence: the translation, its chunks, the grammar in it and any notes. */
+export function Explanation({ data, onOpenGrammar }) {
+  return (
+    <>
+      <div className="en-line en-only"><div>{data.translation}</div>{data.literal && <div className="lit">Word for word: {data.literal}</div>}</div>
+      {data.parts.length > 0 && (
+        <div className="tablewrap"><table className="parts"><tbody>
+          {data.parts.map((p, i) => (
+            <tr key={i}><td lang="ja">{p.text}</td><td><div className="role">{p.role}</div><div className="en-only">{p.en}</div></td></tr>
+          ))}
+        </tbody></table></div>
+      )}
+      {data.grammar.map((g, i) => (
+        <div className="gnote" key={i}>
+          <div className="chips">
+            {g.entry ? <GrammarChip entry={g.entry} onOpen={onOpenGrammar} /> : <span className="chip" lang="ja">{g.pattern}</span>}
+            {g.where && <span className="muted" lang="ja">{g.where}</span>}
+          </div>
+          <div>{g.note}</div>
+        </div>
+      ))}
+      {data.notes && <div className="muted">{data.notes}</div>}
+    </>
+  );
+}
+
 /** One analyzed sentence: tappable words, spotted patterns, and (on request) Claude's explanation. */
 export function Sentence({ sentence, ai, englishMode, selected, onPick, onExplain, onStop, onOpenGrammar }) {
   const [showEnglish, setShowEnglish] = useState(false);   // the per-sentence toggle used in "Hidden" mode
@@ -102,24 +128,7 @@ export function Sentence({ sentence, ai, englishMode, selected, onPick, onExplai
               <div>{data.guess.feedback}</div>
             </div>
           )}
-          <div className="en-line en-only"><div>{data.translation}</div>{data.literal && <div className="lit">Word for word: {data.literal}</div>}</div>
-          {data.parts.length > 0 && (
-            <div className="tablewrap"><table className="parts"><tbody>
-              {data.parts.map((p, i) => (
-                <tr key={i}><td lang="ja">{p.text}</td><td><div className="role">{p.role}</div><div className="en-only">{p.en}</div></td></tr>
-              ))}
-            </tbody></table></div>
-          )}
-          {data.grammar.map((g, i) => (
-            <div className="gnote" key={i}>
-              <div className="chips">
-                {g.entry ? <GrammarChip entry={g.entry} onOpen={onOpenGrammar} /> : <span className="chip" lang="ja">{g.pattern}</span>}
-                {g.where && <span className="muted" lang="ja">{g.where}</span>}
-              </div>
-              <div>{g.note}</div>
-            </div>
-          ))}
-          {data.notes && <div className="muted">{data.notes}</div>}
+          <Explanation data={data} onOpenGrammar={onOpenGrammar} />
         </>
       ) : sentence.detected.length > 0 && (
         <div className="chips"><span className="muted tiny">Patterns spotted</span>

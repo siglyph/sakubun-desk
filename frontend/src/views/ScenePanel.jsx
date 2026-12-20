@@ -84,10 +84,6 @@ export default function ScenePanel({ status, onStatus, scenes, live, onLookup, o
               <button aria-pressed={sc.background === 'snapshot'} title="The screen as it was when you pressed the hotkey. Use this if the live overlay shows a black screen"
                 onClick={() => call(() => api.post('/api/game/scene-settings', { background: 'snapshot' }))}>Snapshot</button>
             </div>
-            <div className="seg" role="group" aria-label="Card options">
-              <button aria-pressed={sc.english} title="Also translate each line on the overlay's card (one Claude request per new line)"
-                onClick={() => call(() => api.post('/api/game/scene-settings', { english: !sc.english }))}>English on card</button>
-            </div>
           </div>
           <p className="muted tiny">Pressing the scene hotkey in a game captures the screen{sc.freeze && !sc.freeze_problem
             ? ` and opens the overlay over it, like Steam's: every piece of text is outlined, ${sc.background === 'live' ? 'with the game still running behind, dimmed' : 'over the picture of the screen'}. Point at any of it to see what it means, click to keep it open and look words up, press R to look for text again, and Esc or the hotkey to go back to the game`

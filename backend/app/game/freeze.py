@@ -63,6 +63,7 @@ class FreezeWindow:
         self.port = port
         self.visible = False
         self.excluded = False                     # the window is left out of screenshots, so the live game can be shown
+        self.exclude_error = 0                    # the Windows error code when it couldn't be
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
         self._cleaned = False
@@ -104,6 +105,7 @@ class FreezeWindow:
                 self.visible = False
             elif event == "excluded":
                 self.excluded = bool(message.get("ok"))
+                self.exclude_error = int(message.get("error") or 0)
         self.visible = False
 
     def _send(self, command: dict) -> None:
@@ -156,16 +158,19 @@ def _foreground():
     return ctypes.windll.user32.GetForegroundWindow()
 
 
-def _exclude_from_capture(win) -> bool:
-    """Leave the window out of screenshots (it stays on the monitor), so screenshots show the game beneath it."""
+def _exclude_from_capture(win) -> tuple[bool, int]:
+    """Leave the window out of screenshots (it stays on the monitor), so screenshots show the game beneath it.
+    Returns whether Windows agreed and, if not, its error code (-1: the window couldn't be reached)."""
     if sys.platform != "win32":
-        return False
+        return False, -1
     import ctypes
     try:
         hwnd = int(win.native.Handle.ToInt64())
-        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11))   # WDA_EXCLUDEFROMCAPTURE
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        ok = bool(user32.SetWindowDisplayAffinity(ctypes.c_void_p(hwnd), 0x11))   # WDA_EXCLUDEFROMCAPTURE
+        return ok, 0 if ok else ctypes.get_last_error()
     except Exception:
-        return False
+        return False, -1
 
 
 def _refocus(hwnd) -> None:
@@ -227,7 +232,10 @@ def main(port: int, exclude=_exclude_from_capture, boot: str = "", watch=True) -
                     win = webview.create_window("Sakubun Desk", url=url, screen=screen, fullscreen=True, frameless=True,
                                                 easy_drag=False, on_top=True, shadow=False, background_color="#000000",
                                                 focus=True)
-                    win.events.shown += lambda w=win: _emit("excluded", ok=exclude(w))
+                    def excluded(w=win):
+                        ok, error = exclude(w)
+                        _emit("excluded", ok=ok, error=error)
+                    win.events.shown += excluded
                     state["window"], state["kind"] = win, kind
                 else:
                     win.load_url(url)

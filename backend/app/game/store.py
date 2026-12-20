@@ -14,7 +14,7 @@ _lock = threading.Lock()
 def _default() -> dict:
     return {"presets": {}, "active": "", "hotkey": config.GAME_HOTKEY,
             "scene_hotkey": config.SCENE_HOTKEY, "freeze": True, "scene_monitor": 0,
-            "scene_background": "live", "card_english": False,
+            "scene_background": "live",
             "sources": {"clipboard": False, "hotkey": True, "watch": False, "scene": True}}
 
 
@@ -33,7 +33,6 @@ def load(path: Path = PATH) -> dict:
         state["scene_monitor"] = int(saved.get("scene_monitor") or 0)
         if saved.get("scene_background") in ("live", "snapshot"):
             state["scene_background"] = saved["scene_background"]
-        state["card_english"] = bool(saved.get("card_english", False))
         state["sources"].update({k: bool(v) for k, v in (saved.get("sources") or {}).items() if k in state["sources"]})
     return state
 

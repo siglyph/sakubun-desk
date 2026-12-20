@@ -53,8 +53,8 @@ function LiveGame({ sceneId, onUnavailable }) {
           const r = await fetch(`/api/game/scenes/${sceneId}/live?w=${width}`, { cache: 'no-store' });
           if (r.status === 410) return;                    // the overlay was closed
           if (r.status === 409) {                          // not (yet) left out of screenshots, or they come out dark
-            const code = await r.json().then(j => j.code).catch(() => '');
-            if (code === 'live_blocked' || ++refused >= 12) { onUnavailable(); return; }
+            const why = await r.json().catch(() => ({}));
+            if (why.code === 'live_blocked' || ++refused >= 12) { onUnavailable(why.message); return; }
             await pause(250);
             continue;
           }
@@ -96,14 +96,14 @@ function FixText({ scene, block, onDone }) {
 }
 
 /** What the popup says for a box: its meaning, or that it's still being read or couldn't be. */
-function BoxReading({ scene, block, english, pinned, onWord, onGrammar }) {
+function BoxReading({ scene, block, pinned, onWord, onGrammar }) {
   const [fixing, setFixing] = useState(false);
   useEffect(() => setFixing(false), [block.id, scene.id]);
   if (fixing) return <FixText scene={scene} block={block} onDone={() => setFixing(false)} />;
   if (block.status === 'reading') return <Busy label="Reading this text…" />;
-  const fix = pinned && <div className="row tiny muted"><span className="grow" /><button className="link" onClick={() => setFixing(true)}>Fix text</button></div>;
-  if (block.status === 'failed') return <div className="muted">This text couldn’t be read{block.error ? ` (${block.error})` : ''}.{fix}</div>;
-  return <MeaningCard block={block} english={english} onWord={onWord} onGrammar={onGrammar}>{fix}</MeaningCard>;
+  const fix = pinned && <button className="link tiny" onClick={() => setFixing(true)}>Fix text</button>;
+  if (block.status === 'failed') return <div className="muted">This text couldn’t be read{block.error ? ` (${block.error})` : ''}. {fix}</div>;
+  return <MeaningCard key={`${scene.id}:${block.id}:${block.text}`} block={block} onWord={onWord} onGrammar={onGrammar}>{fix}</MeaningCard>;
 }
 
 /**
@@ -119,11 +119,10 @@ export default function FreezeView() {
   const [hovered, setHovered] = useState(null);
   const [pinned, setPinned] = useState(null);
   const [lookup, setLookup] = useState(null);        // { word } or { grammar }: the side panel
-  const [english, setEnglish] = useState(false);     // the card's English, as set in Scene settings
   const [error, setError] = useState('');
   const [hint, setHint] = useState(true);
   const [rescanning, setRescanning] = useState(false);
-  const [liveFailed, setLiveFailed] = useState(false);   // this PC can't show the live game: show the snapshot
+  const [liveFailed, setLiveFailed] = useState('');      // why this PC can't show the live game: show the snapshot
   const scene = scenes.find(s => s.id === sceneId);
   const state = useRef({});
   state.current = { pinned, lookup, rescanning };
@@ -142,13 +141,8 @@ export default function FreezeView() {
     return () => clearTimeout(t);
   }, [sceneId]);
   useEffect(() => {
-    api.get('/api/game/status').then(s => setEnglish(!!s.scene?.english)).catch(() => {});
     const feed = new EventSource('/api/game/stream');
-    feed.onmessage = e => {
-      const ev = JSON.parse(e.data);
-      if (ev.type === 'status') setEnglish(!!ev.status.scene?.english);
-      else setScenes(ss => applySceneEvent(ss, ev));
-    };
+    feed.onmessage = e => setScenes(ss => applySceneEvent(ss, JSON.parse(e.data)));
     return () => feed.close();
   }, []);
   useEffect(() => {
@@ -181,14 +175,14 @@ export default function FreezeView() {
 
   return (
     <div className={cls} onMouseLeave={() => setHovered(null)}>
-      {showLive && <LiveGame sceneId={scene.id} onUnavailable={() => setLiveFailed(true)} />}
+      {showLive && <LiveGame sceneId={scene.id} onUnavailable={why => setLiveFailed(why || 'This PC can’t show the live game behind the overlay, so this is the picture from when you pressed the hotkey.')} />}
       {showLive && <div className="fdim" />}
       <ScenePicture scene={scene} fill picture={!showLive} selected={shownId}
         onHover={id => (pinned === null ? setHovered(id) : undefined)} onSelect={id => { setPinned(id); setHovered(id); }} />
       <div className="fclick" onClick={() => setPinned(null)} hidden={pinned === null} />
       {block && (
         <div className={'fpop' + (pinned !== null ? ' pinned' : '')} style={pos} onClick={() => setPinned(block.id)} onMouseEnter={() => setHovered(block.id)}>
-          <BoxReading scene={scene} block={block} english={english} pinned={pinned !== null}
+          <BoxReading scene={scene} block={block} pinned={pinned !== null}
             onWord={item => { setPinned(block.id); setLookup({ word: item }); }}
             onGrammar={id => { setPinned(block.id); setLookup({ grammar: { id } }); }} />
         </div>
@@ -206,7 +200,7 @@ export default function FreezeView() {
         : (hint || found === 0) && <div className="fhint">
           {found === 0 ? 'No Japanese text found on the screen. ' : 'Point at any outlined text to see what it means; click to keep it open. '}
           R looks again · Esc goes back to the game</div>}
-      {live && liveFailed && <div className="fhint ftop">This PC can’t show the live game behind the overlay, so this is the picture from when you pressed the hotkey.</div>}
+      {live && liveFailed && hint && <div className="fhint ftop">{liveFailed}</div>}
     </div>
   );
 }

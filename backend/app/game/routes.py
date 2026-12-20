@@ -64,7 +64,6 @@ class SceneSettingsIn(BaseModel):
     freeze: bool | None = None
     monitor: int | None = Field(default=None, ge=0, le=16)      # 0: the Visual novel region's monitor
     background: Literal["live", "snapshot"] | None = None       # behind the overlay: the running game, or the picture
-    english: bool | None = None                                 # also translate each line on the overlay's card
 
 
 @router.get("/status")
@@ -209,7 +208,7 @@ def clear_scenes():
 
 @on.post("/scene-settings")
 def scene_settings(body: SceneSettingsIn):
-    hub.set_scene_settings(body.hotkey, body.freeze, body.monitor, body.background, body.english)
+    hub.set_scene_settings(body.hotkey, body.freeze, body.monitor, body.background)
     return hub.status()
 
 

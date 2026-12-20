@@ -120,6 +120,11 @@ def group_lines(rects: list[tuple[int, int, int, int]]) -> list[list[tuple[int, 
     return sorted(blocks, key=lambda b: (b[0][1], b[0][0]))
 
 
+def _windows() -> str:
+    import platform
+    return f"Windows {platform.version()}" if platform.system() == "Windows" else platform.platform(terse=True)
+
+
 def _brightness(image) -> float:
     """Average brightness (0-255) of a picture, from a small copy."""
     from PIL import ImageStat
@@ -219,8 +224,7 @@ class Scenes:
                 block.update(status="failed", text="", error=f"{type(e).__name__}: {e}")
             else:
                 if len(analyzer.JP_RE.findall(text)) >= 1:
-                    sentences = reading.read(text)
-                    block.update(status="done", text=text, sentences=sentences, words=reading.meanings(sentences))
+                    block.update(status="done", text=text, sentences=reading.with_meanings(reading.read(text)))
                 else:
                     block.update(status="empty", text=text)
             self.hub._publish({"type": "scene_block", "scene": scene["id"], "block": self._public_block(block)})
@@ -252,15 +256,19 @@ class Scenes:
             raise GameError("overlay_closed", "The overlay is closed.", 410)
         if not getattr(freezer, "excluded", False):
             # The overlay would be in its own screenshots; the page shows the snapshot instead.
-            raise GameError("live_unavailable", "Windows didn't let the overlay leave itself out of screenshots, "
-                                                "so the snapshot is shown instead of the live game.", 409)
+            error = getattr(freezer, "exclude_error", 0)
+            raise GameError("live_unavailable", "Windows didn't let the overlay leave itself out of screenshots"
+                            f"{f' (error {error})' if error else ''} on {_windows()}, so this is the picture from when "
+                            "you pressed the hotkey.", 409)
         shot = self.hub.screen.grab(scene["monitor"])
         light = scene.get("_light", 0)
-        if light >= 24 and _brightness(shot) < light * DARK:
+        now = _brightness(shot)
+        if light >= 24 and now < light * DARK:
             # Windows said yes but the screenshot is black, or shows the overlay itself (it darkens itself
             # frame after frame): no live game on this PC.
-            raise GameError("live_blocked", "Screenshots taken with the overlay open come out dark on this PC, "
-                                            "so the snapshot is shown instead of the live game.", 409)
+            raise GameError("live_blocked", f"Windows agreed to leave the overlay out of screenshots on {_windows()}, but "
+                            f"they still come out dark (brightness {now:.0f} against {light:.0f} before), so this is "
+                            "the picture from when you pressed the hotkey.", 409)
         width = max(320, min(int(width), LIVE_SIDE, shot.width))
         if shot.width > width:
             shot = shot.resize((width, round(shot.height * width / shot.width)))
@@ -302,8 +310,7 @@ class Scenes:
         text = self.hub._clean(text)
         if not text:
             raise GameError("empty", "The text can’t be empty.")
-        sentences = reading.read(text)
-        block.update(status="done", text=text, sentences=sentences, words=reading.meanings(sentences), edited=True)
+        block.update(status="done", text=text, sentences=reading.with_meanings(reading.read(text)), edited=True)
         public = self._public_block(block)
         self.hub._publish({"type": "scene_block", "scene": scene_id, "block": public})
         return public
