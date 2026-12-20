@@ -23,6 +23,7 @@ MAX_SCENES = 20
 FIND_SIDE = 2000          # screenshots are shrunk to this many pixels on the long side before finding text
 FEED_SIDE = 1920          # and to this for the picture shown in the app
 RESCAN_WAIT = 0.25        # seconds for the overlay to disappear from the screen before a rescan's screenshot
+LIVE_SIDE = 1920          # the live game behind the overlay is sent at most this wide
 
 
 class TextFinder:
@@ -58,6 +59,35 @@ class TextFinder:
             if r[2] - r[0] >= 8 and r[3] - r[1] >= 8:
                 rects.append(r)
         return rects
+
+
+def _same_piece(a, b) -> bool:
+    """Whether two boxes are pieces of one line: overlapping, or side by side on one line with almost no gap."""
+    wa, ha, wb, hb = a[2] - a[0], a[3] - a[1], b[2] - b[0], b[3] - b[1]
+    ix = min(a[2], b[2]) - max(a[0], b[0])        # horizontal overlap (negative: the gap between them)
+    iy = min(a[3], b[3]) - max(a[1], b[1])
+    if ix > 0 and iy > 0 and ix * iy >= 0.2 * min(wa * ha, wb * hb):
+        return True
+    h = min(ha, hb)
+    return wa >= ha and wb >= hb and 0.6 <= ha / hb <= 1.6 and iy >= 0.6 * h and -ix <= 0.25 * h
+
+
+def merge_pieces(rects: list[tuple[int, int, int, int]]) -> list[tuple[int, int, int, int]]:
+    """Join the pieces the text finder sometimes splits one line into (large or spaced-out lettering)."""
+    rects = list(rects)
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(rects)):
+            for j in range(i + 1, len(rects)):
+                if _same_piece(rects[i], rects[j]):
+                    a, b = rects[i], rects.pop(j)
+                    rects[i] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                    merged = True
+                    break
+            if merged:
+                break
+    return rects
 
 
 def group_lines(rects: list[tuple[int, int, int, int]]) -> list[list[tuple[int, int, int, int]]]:
@@ -147,7 +177,7 @@ class Scenes:
     def _new_scene(self, shot, rects, source, monitor) -> dict:
         W, H = shot.size
         blocks = []
-        for i, block in enumerate(group_lines(rects), 1):
+        for i, block in enumerate(group_lines(merge_pieces(rects)), 1):
             x0, y0, x1, y1 = _bounds(block)
             blocks.append({"id": i, "x": x0 / W, "y": y0 / H, "w": (x1 - x0) / W, "h": (y1 - y0) / H,
                            "lines": len(block), "status": "reading", "text": "", "sentences": [],
@@ -198,11 +228,32 @@ class Scenes:
         return next((i for i, m in enumerate(order) if m["id"] == monitor), max(0, monitor - 1))
 
     def rescan(self) -> dict:
-        """Capture again with the overlay open: hide it for a moment so the screenshot shows the game, not the overlay."""
-        if self.freezer and self.freezer.visible:
+        """Capture again with the overlay open. Unless the overlay is left out of screenshots, it hides for a
+        moment so the screenshot shows the game, not the overlay."""
+        if self.freezer and self.freezer.visible and not getattr(self.freezer, "excluded", False):
             self.freezer.hide()
             time.sleep(RESCAN_WAIT)
         return self.capture("hotkey", freeze=True)
+
+    def live_frame(self, scene_id: int, width: int) -> bytes:
+        """The scene's monitor right now, as a JPEG: the running game behind the open overlay."""
+        scene = self.get(scene_id)
+        if scene is None:
+            raise GameError("not_found", "That scene is no longer kept.", 404)
+        freezer = self.freezer
+        if not (freezer and freezer.visible):
+            raise GameError("overlay_closed", "The overlay is closed.", 410)
+        if not getattr(freezer, "excluded", False):
+            # The overlay would be in its own screenshots; the page shows the snapshot instead.
+            raise GameError("live_unavailable", "Windows didn't let the overlay leave itself out of screenshots, "
+                                                "so the snapshot is shown instead of the live game.", 409)
+        shot = self.hub.screen.grab(scene["monitor"])
+        width = max(320, min(int(width), LIVE_SIDE, shot.width))
+        if shot.width > width:
+            shot = shot.resize((width, round(shot.height * width / shot.width)))
+        out = io.BytesIO()
+        shot.convert("RGB").save(out, "JPEG", quality=70)
+        return out.getvalue()
 
     def hotkey_pressed(self) -> None:
         """The scene hotkey: close the overlay if it's showing, otherwise capture (and open the overlay)."""

@@ -184,6 +184,12 @@ def scene_image(scene_id: int):
     return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=3600"})
 
 
+@on.get("/scenes/{scene_id}/live")
+def scene_live(scene_id: int, w: int = 1600):
+    """The game behind the open overlay, right now (the overlay page keeps asking, about ten times a second)."""
+    return Response(hub.scenes.live_frame(scene_id, w), media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
 @on.patch("/scenes/{scene_id}/blocks/{block_id}")
 def edit_scene_block(scene_id: int, block_id: int, body: TextIn):
     return {"block": hub.scenes.edit_block(scene_id, block_id, body.text)}

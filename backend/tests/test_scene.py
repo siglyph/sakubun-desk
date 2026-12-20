@@ -1,5 +1,7 @@
 """Scene mode with the screen, the text finder, the reader and the freeze window replaced by stand-ins."""
 import asyncio
+import types
+import io
 import time
 
 import pytest
@@ -10,7 +12,7 @@ from app import ai, config, reading
 from app.game import routes as game
 from app.game import scene as scene_module
 from app.game.hub import Hub
-from app.game.scene import group_lines
+from app.game.scene import group_lines, merge_pieces
 from app.main import app
 
 DIALOGUE = [(480, 49, 1053, 102), (480, 124, 1290, 169)]                 # two lines of one speech
@@ -58,7 +60,7 @@ class FakeOcr:
 
 class FakeFreezer:
     def __init__(self):
-        self.visible, self.shown = False, []
+        self.visible, self.shown, self.excluded = False, [], False
 
     def problem(self):
         return ""
@@ -98,6 +100,15 @@ def wait_read(hub, scene_id):
 def test_lines_of_one_speech_are_grouped_and_buttons_are_not():
     blocks = group_lines(BUTTONS + DIALOGUE)
     assert blocks[0] == DIALOGUE and [b for b in blocks[1:]] == [[r] for r in BUTTONS]
+
+
+def test_pieces_of_one_line_are_joined():
+    # Large lettering split into three overlapping boxes (seen on a real game screen) becomes one line...
+    assert merge_pieces([(631, 375, 828, 541), (768, 392, 1199, 527), (1135, 410, 1349, 551)]) == [(631, 375, 1349, 551)]
+    # ...and so do two pieces of a line side by side with almost no gap; separate things stay separate.
+    assert merge_pieces([(100, 100, 300, 140), (305, 102, 500, 141)]) == [(100, 100, 500, 141)]
+    assert merge_pieces(BUTTONS + DIALOGUE) == BUTTONS + DIALOGUE
+    assert merge_pieces([(100, 100, 300, 140), (360, 100, 500, 140)]) == [(100, 100, 300, 140), (360, 100, 500, 140)]
 
 
 def test_vertical_lines_stay_separate():
@@ -142,6 +153,31 @@ def test_scene_hotkey_opens_the_overlay_then_closes_it(hub):
     hub.set_scene_settings(freeze=False)
     hub.scenes.hotkey_pressed()
     assert len(hub.scenes.freezer.shown) == 2 and len(hub.scenes.items) == 3   # captured, no overlay
+
+
+def test_live_game_behind_the_overlay(hub):
+    with TestClient(app) as client:
+        scene = client.post("/api/game/scenes", json={}).json()["scene"]
+        url = f"/api/game/scenes/{scene['id']}/live?w=1000"
+        assert client.get(url).status_code == 410                         # the overlay isn't open
+        hub.scenes.freezer.visible = True
+        r = client.get(url)                                               # open, but in its own screenshots
+        assert r.status_code == 409 and r.json()["code"] == "live_unavailable"
+        hub.scenes.freezer.excluded = True
+        r = client.get(url)
+        assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+        assert Image.open(io.BytesIO(r.content)).size == (1000, 788)       # shrunk to the width asked for
+        assert client.get("/api/game/scenes/99/live").status_code == 404
+
+
+def test_rescan_doesnt_hide_an_overlay_left_out_of_screenshots(hub, monkeypatch):
+    monkeypatch.setattr(scene_module, "RESCAN_WAIT", 0)
+    hub.scenes.hotkey_pressed()
+    hub.scenes.freezer.excluded = True
+    hidden = []
+    hub.scenes.freezer.hide = lambda: hidden.append(1)
+    hub.scenes.rescan()
+    assert hidden == [] and len(hub.scenes.items) == 2
 
 
 def test_rescan_hides_the_overlay_for_the_screenshot(hub, monkeypatch):
@@ -216,9 +252,18 @@ def test_freeze_window_program_follows_commands(monkeypatch, capsys):
 
     from app.game import freeze
 
+    class Event:
+        def __init__(self):
+            self.handlers = []
+
+        def __iadd__(self, fn):
+            self.handlers.append(fn)
+            return self
+
     class Win:
         def __init__(self, kw):
             self.kw, self.calls = kw, []
+            self.events = types.SimpleNamespace(shown=Event())
 
         def load_url(self, url): self.calls.append(("load", url))
         def show(self): self.calls.append("show")
@@ -241,19 +286,23 @@ def test_freeze_window_program_follows_commands(monkeypatch, capsys):
                 {"cmd": "show", "scene": 5, "screen": 0}, {"cmd": "show", "scene": 6, "screen": 0, "live": True},
                 {"cmd": "quit"}]
     monkeypatch.setattr(sys, "stdin", io.StringIO("".join(json.dumps(c) + "\n" for c in commands)))
-    freeze.main(8123)
-    anchor, first, second, third = made
+    freeze.main(8123, exclude=lambda w: True)
+    for w in made[1:]:
+        for fn in w.events.shown.handlers:
+            fn()                                  # pywebview: the window is up; it leaves itself out of screenshots
+    anchor, first, second = made
     assert anchor.kw["hidden"] is True
     # Monitors count from the left, like the screenshots: 1 is the main one, 0 the one to its left.
     assert first.kw["url"] == "http://127.0.0.1:8123/#freeze-3" and first.kw["screen"] is main and first.kw["fullscreen"]
-    assert first.kw["transparent"] is False
+    assert "transparent" not in first.kw            # see-through windows came out black on a real PC
     assert first.calls == ["hide", ("load", "http://127.0.0.1:8123/#freeze-4"), "show", "destroy"]
-    assert second.kw["screen"] is left and second.kw["url"].endswith("#freeze-5") and second.calls == ["destroy"]
-    # A live overlay is a see-through window, so switching to it makes a new window.
-    assert third.kw["transparent"] is True and third.kw["url"].endswith("#freeze-6-live") and third.kw["screen"] is left
+    assert second.kw["screen"] is left and second.kw["url"].endswith("#freeze-5")
+    # A live overlay is the same window with "-live" on the page's address.
+    assert second.calls == [("load", "http://127.0.0.1:8123/#freeze-6-live"), "show", "destroy"]
     assert fake.windows == []                       # quitting closes everything
-    events = [json.loads(line)["event"] for line in capsys.readouterr().out.splitlines()]
-    assert events == ["shown", "hidden", "shown", "shown", "shown"]
+    events = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert [e["event"] for e in events] == ["shown", "hidden", "shown", "shown", "shown", "excluded", "excluded"]
+    assert events[-1] == {"event": "excluded", "ok": True}
 
 
 def test_word_meanings():
@@ -272,3 +321,11 @@ def test_translation_is_asked_once_per_line(monkeypatch):
     for _ in range(2):
         assert client.post("/api/ai/translate", json={"text": "雰囲気を変えて"}).json() == {"translation": "Let's change the mood."}
     assert len(calls) == 1 and "雰囲気を変えて" in calls[0]
+
+
+def test_window_handle_learns_whether_it_is_left_out_of_screenshots():
+    from app.game.freeze import FreezeWindow
+    w = FreezeWindow(8123)
+    proc = types.SimpleNamespace(stdout=['{"event": "shown"}\n', 'not json\n', '{"event": "excluded", "ok": true}\n'])
+    w._listen(proc)
+    assert w.excluded is True and w.visible is False       # the program ended, so the window is gone

@@ -200,9 +200,10 @@ code { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-si
 .thumb.on { border-color: var(--accent) }
 /* the frozen frame over the game */
 .freeze { position: fixed; inset: 0; background: #000; overflow: hidden }
-html:has(.freeze.live), html:has(.freeze.live) body { background: transparent }
-.freeze.live { background: rgb(0 0 0 / .5) }
+.flive { position: fixed; inset: 0; width: 100%; height: 100% }
+.fdim { position: fixed; inset: 0; background: rgb(0 0 0 / .5) }
 .scene-pic.bare { background: none }
+.fhint.ftop { top: 24px; bottom: auto }
 .freeze.live .sbox { border-color: rgb(255 255 255 / .9); background: rgb(255 255 255 / .06) }
 .fclick { position: fixed; inset: 0 }
 .fpop { position: absolute; width: min(540px, 44vw); max-height: 78vh; overflow-y: auto; background: var(--surface); color: var(--ink);

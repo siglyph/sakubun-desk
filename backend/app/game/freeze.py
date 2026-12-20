@@ -1,13 +1,16 @@
 """The overlay: a captured scene shown over the game, full screen, with its text boxes outlined.
 
 Like Steam's overlay, it comes up on a hotkey and takes the mouse and keyboard until it is closed. Behind
-the boxes is either the running game, dimmed (a see-through window: "live"), or the captured picture
-("snapshot"), which needs no see-through window and so works wherever the window can be shown.
+the boxes is either the running game, dimmed ("live"), or the picture captured when the hotkey was pressed
+("snapshot"). See-through windows came out black on a real PC, so the live game is shown another way: the
+window leaves itself out of screenshots (Windows' "exclude from capture", Windows 10 2004 and later), and
+the page keeps fetching fresh screenshots of the monitor, which show the game underneath. If Windows
+refuses that, the page falls back to the snapshot.
 
 The window is a small separate program (run as `python -m app.game.freeze <port>`) because window
 toolkits need the main thread, which the web server already has. It uses pywebview, which on Windows
 draws with the Edge WebView2 that comes with Windows 10 and 11, and it shows the app's own page at
-/#freeze-<scene id> (with "-live" added for the see-through kind). It is started in the background and
+/#freeze-<scene id> (with "-live" added for the live kind). It is started in the background and
 kept hidden, so the first overlay comes up quickly; the server tells it what to do with one JSON line
 per command on its standard input.
 
@@ -31,6 +34,7 @@ class FreezeWindow:
     def __init__(self, port: int):
         self.port = port
         self.visible = False
+        self.excluded = False                     # the window is left out of screenshots, so the live game can be shown
         self._proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
 
@@ -55,13 +59,16 @@ class FreezeWindow:
     def _listen(self, proc: subprocess.Popen) -> None:
         for line in proc.stdout:
             try:
-                event = json.loads(line).get("event")
+                message = json.loads(line)
+                event = message.get("event")
             except (ValueError, AttributeError):
                 continue
             if event == "shown":
                 self.visible = True
             elif event == "hidden":
                 self.visible = False
+            elif event == "excluded":
+                self.excluded = bool(message.get("ok"))
         self.visible = False
 
     def _send(self, command: dict) -> None:
@@ -102,8 +109,8 @@ class FreezeWindow:
 
 
 # ---------------- the window program ----------------
-def _emit(event: str) -> None:
-    print(json.dumps({"event": event}), flush=True)
+def _emit(event: str, **details) -> None:
+    print(json.dumps({"event": event, **details}), flush=True)
 
 
 def _foreground():
@@ -114,13 +121,25 @@ def _foreground():
     return ctypes.windll.user32.GetForegroundWindow()
 
 
+def _exclude_from_capture(win) -> bool:
+    """Leave the window out of screenshots (it stays on the monitor), so screenshots show the game beneath it."""
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    try:
+        hwnd = int(win.native.Handle.ToInt64())
+        return bool(ctypes.windll.user32.SetWindowDisplayAffinity(hwnd, 0x11))   # WDA_EXCLUDEFROMCAPTURE
+    except Exception:
+        return False
+
+
 def _refocus(hwnd) -> None:
     if hwnd and sys.platform == "win32":
         import ctypes
         ctypes.windll.user32.SetForegroundWindow(hwnd)
 
 
-def main(port: int) -> None:
+def main(port: int, exclude=_exclude_from_capture) -> None:
     import webview
 
     state = {"window": None, "kind": None, "game": None}
@@ -142,17 +161,17 @@ def main(port: int) -> None:
                 screen = screen_for(int(cmd.get("screen", 0)))
                 live = bool(cmd.get("live"))
                 url = f"{base}#freeze-{int(cmd['scene'])}{'-live' if live else ''}"
-                kind = (screen.x, screen.y, screen.width, screen.height, live)
+                kind = (screen.x, screen.y, screen.width, screen.height)
                 win = state["window"]
                 if win is None or state["kind"] != kind:
                     if win is not None:
                         win.destroy()
                     # Full screen on the game's monitor, above everything else. Full screen (rather than a window
-                    # sized to the monitor) covers the monitor exactly whatever its display scaling is. A live
-                    # overlay is see-through: the page draws only a dimming layer, the boxes and the cards.
+                    # sized to the monitor) covers the monitor exactly whatever its display scaling is.
                     win = webview.create_window("Sakubun Desk", url=url, screen=screen, fullscreen=True, frameless=True,
                                                 easy_drag=False, on_top=True, shadow=False, background_color="#000000",
-                                                focus=True, transparent=live)
+                                                focus=True)
+                    win.events.shown += lambda w=win: _emit("excluded", ok=exclude(w))
                     state["window"], state["kind"] = win, kind
                 else:
                     win.load_url(url)

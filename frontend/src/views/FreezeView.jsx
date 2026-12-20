@@ -32,6 +32,50 @@ function popupPlace(b, side) {
     : { left, width, bottom: (1 - b.y) * H + gap, maxHeight: Math.min(H * 0.78, b.y * H - 2 * gap) };
 }
 
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
+/**
+ * The running game behind the live overlay. The overlay window leaves itself out of screenshots, so fresh
+ * screenshots of the monitor show the game underneath; they are drawn here about ten times a second.
+ * Calls onUnavailable when this PC can't do it (the snapshot is shown instead).
+ */
+function LiveGame({ sceneId, onUnavailable }) {
+  const canvas = useRef(null);
+  useEffect(() => {
+    let stop = false;
+    const width = Math.min(1920, Math.round(window.innerWidth * (window.devicePixelRatio || 1)));
+    (async () => {
+      let refused = 0;
+      while (!stop) {
+        const started = performance.now();
+        if (document.hidden) { await pause(300); continue; }
+        try {
+          const r = await fetch(`/api/game/scenes/${sceneId}/live?w=${width}`, { cache: 'no-store' });
+          if (r.status === 410) return;                    // the overlay was closed
+          if (r.status === 409) {                          // not (yet) left out of screenshots
+            if (++refused >= 12) { onUnavailable(); return; }
+            await pause(250);
+            continue;
+          }
+          if (!r.ok) throw new Error(String(r.status));
+          refused = 0;
+          const frame = await createImageBitmap(await r.blob());
+          const c = canvas.current;
+          if (!c || stop) return;
+          if (c.width !== frame.width || c.height !== frame.height) { c.width = frame.width; c.height = frame.height; }
+          c.getContext('2d').drawImage(frame, 0, 0);
+          frame.close?.();
+        } catch {
+          await pause(500);
+        }
+        await pause(Math.max(0, 100 - (performance.now() - started)));
+      }
+    })();
+    return () => { stop = true; };
+  }, [sceneId]);
+  return <canvas ref={canvas} className="flive" aria-hidden="true" />;
+}
+
 /** A box's text corrected by hand (OCR misread it), from the pinned card. */
 function FixText({ scene, block, onDone }) {
   const [draft, setDraft] = useState(block.text);
@@ -78,6 +122,7 @@ export default function FreezeView() {
   const [error, setError] = useState('');
   const [hint, setHint] = useState(true);
   const [rescanning, setRescanning] = useState(false);
+  const [liveFailed, setLiveFailed] = useState(false);   // this PC can't show the live game: show the snapshot
   const scene = scenes.find(s => s.id === sceneId);
   const state = useRef({});
   state.current = { pinned, lookup, rescanning };
@@ -123,7 +168,8 @@ export default function FreezeView() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const cls = 'freeze' + (live ? ' live' : '');
+  const showLive = live && !liveFailed;
+  const cls = 'freeze' + (showLive ? ' live' : '');
   if (error) return <div className={cls}><div className="fhint">{error} Press Esc to go back to the game.</div></div>;
   if (!scene) return <div className={cls}><div className="fhint"><Busy label="Finding text…" /></div></div>;
   const shownId = pinned ?? hovered;
@@ -134,7 +180,9 @@ export default function FreezeView() {
 
   return (
     <div className={cls} onMouseLeave={() => setHovered(null)}>
-      <ScenePicture scene={scene} fill picture={!live} selected={shownId}
+      {showLive && <LiveGame sceneId={scene.id} onUnavailable={() => setLiveFailed(true)} />}
+      {showLive && <div className="fdim" />}
+      <ScenePicture scene={scene} fill picture={!showLive} selected={shownId}
         onHover={id => (pinned === null ? setHovered(id) : undefined)} onSelect={id => { setPinned(id); setHovered(id); }} />
       <div className="fclick" onClick={() => setPinned(null)} hidden={pinned === null} />
       {block && (
@@ -157,6 +205,7 @@ export default function FreezeView() {
         : (hint || found === 0) && <div className="fhint">
           {found === 0 ? 'No Japanese text found on the screen. ' : 'Point at any outlined text to see what it means; click to keep it open. '}
           R looks again · Esc goes back to the game</div>}
+      {live && liveFailed && <div className="fhint ftop">This PC can’t show the live game behind the overlay, so this is the picture from when you pressed the hotkey.</div>}
     </div>
   );
 }

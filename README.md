@@ -181,14 +181,15 @@ On the gaming PC the Scene hotkey also opens an overlay over the game, like Stea
 
 Click a box to keep its card open, then click a word for its full dictionary entry or a pattern for its grammar entry. "Fix text" on an open card corrects a misread. Press `R` to look for text again (the game may have moved on: the boxes are from the moment you pressed the hotkey), and `Esc` or the hotkey to go back to the game. While the overlay is open it has the mouse and keyboard, as Steam's does; nothing appears unless you ask for it. Each overlay also saves the scene to the Play feed, so your phone or second monitor gets it too.
 
-**Behind the overlay** (Scene settings): *Live game* keeps the game running behind a dimmed see-through window. *Snapshot* shows the screen as it was when you pressed the hotkey instead; choose it if the live overlay shows a black or white screen instead of your game on your PC, since see-through windows depend on Windows and its WebView2.
+**Behind the overlay** (Scene settings): *Live game* shows the game still running behind the boxes, dimmed. The overlay window leaves itself out of screenshots (a Windows 10 2004+ feature), so the app keeps taking screenshots of the monitor, about ten a second, which show the game underneath; it looks a little choppier than the game itself. (A see-through window was tried first and came out black on a real PC.) If Windows won't leave the window out of screenshots, the overlay says so and shows the snapshot instead. *Snapshot* always shows the screen as it was when you pressed the hotkey, and uses no processor time while the overlay is open.
 
 Things to know:
 
 - Run the game in **borderless windowed** mode; over exclusive fullscreen the overlay can make the game minimize.
 - The overlay only takes screenshots and shows its own window; it never touches the game's process.
 - If the game is on a second monitor, choose that monitor under Settings in Scene mode.
-- The overlay window, its see-through background and the hotkey were only tested with stand-ins here, not on a real Windows PC.
+- Text the finder splits into pieces (large or spaced-out lettering) is joined back into one box.
+- The live background, the hotkey and the window's focus were only tested with stand-ins here; on a real Windows PC the overlay came up with its boxes, and the first live version (a see-through window) was black there, which the screenshot approach replaces.
 
 ## Settings
 
